@@ -1,0 +1,10 @@
+[
+  {
+    "id": "paper-001",
+    "account": "100",
+    "side": "Buy",
+    "lots": 1,
+    "quotedSpot": 3001,
+    "quotedFuture": 2999
+  }
+]

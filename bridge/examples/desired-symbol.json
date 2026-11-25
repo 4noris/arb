@@ -1,0 +1,37 @@
+{
+  "key": {
+    "id": "XAUFUT"
+  },
+  "settings": {
+    "name": "XAUFUT",
+    "enabled": false,
+    "sources": [
+      {
+        "key": {
+          "id": "XAUUSD",
+          "provider": "LP1"
+        },
+        "settings": {
+          "name": "XAUUSD",
+          "provider": "LP1",
+          "enabled": true,
+          "priority_bid": 2,
+          "priority_offer": 1
+        }
+      },
+      {
+        "key": {
+          "id": "XAUUSD_FUT",
+          "provider": "LP2"
+        },
+        "settings": {
+          "name": "XAUUSD_FUT",
+          "provider": "LP2",
+          "enabled": true,
+          "priority_bid": 1,
+          "priority_offer": 2
+        }
+      }
+    ]
+  }
+}

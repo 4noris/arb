@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects></PropertyGroup><ItemGroup><ProjectReference Include="../Bridge.Core/Bridge.Core.csproj" /><ProjectReference Include="../Bridge.Hub/Bridge.Hub.csproj" /></ItemGroup></Project>

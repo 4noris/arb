@@ -1,0 +1,8 @@
+bin/
+obj/
+.tools/
+evidence/
+runtime/
+*.user
+backups/
+appsettings.private.json

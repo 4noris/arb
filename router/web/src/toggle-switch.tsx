@@ -1,0 +1,1 @@
+export function ToggleSwitch({on,disabled=false,label,onChange}:{on:boolean;disabled?:boolean;label:string;onChange:()=>void}){return <button type="button" role="switch" aria-label={label} aria-checked={on} disabled={disabled} className="feed-switch" onClick={onChange}><span aria-hidden="true"/>{on?'On':'Off'}</button>;}

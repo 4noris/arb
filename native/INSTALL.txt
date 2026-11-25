@@ -1,0 +1,30 @@
+FxCubic TOB Feeder - discovery fix, 26 November 2026
+
+On the MT5 History server:
+1. Replace FxCubicTOBFeeder.exe in:
+   C:\MetaTrader 5 Platform\History\Datafeed
+2. Keep the three supplied DLLs beside the EXE. If those DLLs already
+   serve other feeders, compare versions first; do not overwrite a
+   shared newer SDK DLL without checking compatibility.
+3. Run from that folder:
+   .\FxCubicTOBFeeder.exe /description
+   It must exit successfully and create FxCubicTOBFeeder.exe.description.
+   It does not require a token, backend or MT5 login for discovery.
+4. Close/reopen the Data Feed dialog and refresh/reconnect Administrator.
+   Select FxCubic TOB Feeder and Quotes (this module provides no news).
+   If absent, inspect the History server journal for module scan/load errors.
+   Coordinate a History service restart only if a rescan requires it.
+
+This fixes module discovery. It does not activate quote delivery.
+The current feeder reads http://127.0.0.1:8091 on the SAME machine.
+The router backend must therefore run on this History server for this build
+to receive quotes. Copying the EXE from a workstation does not connect
+it to the workstation's backend.
+
+For quote delivery, follow native/README.md in the source project:
+select native output in the router watchdog, supply its generated token
+via FXC_FEEDER_TOKEN_FILE or native-feeder.token beside the EXE, and verify
+symbol mapping/server quotes in staging. Do not enable two quote publishers.
+
+Windows x64 and .NET Framework are required. The live server installation
+and quote delivery have not been tested by this package's build checks.

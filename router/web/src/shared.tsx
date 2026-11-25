@@ -1,0 +1,16 @@
+export type Row = Record<string, unknown>;
+export type Connection = {status:string;last_update:number|null;error:string|null;positions?:number;execution_ready?:boolean;auto_connect?:boolean;next_retry_at?:number|null};
+export type AccountPolicy={login:string;label:string;enabled:boolean;allowed_side:'both'|'buy'|'sell';max_order_lots:string;max_open_lots:string;max_orders_per_minute:number};
+export type SymbolPolicy={symbol:'XAUFUT';enabled:boolean;lot_ounces:string;spot_ounces_per_contract:string;spot_quantity_step:string;future_ounces_per_contract:string;future_quantity_step:string;buy_spot_side:'buy'|'sell';buy_future_side:'buy'|'sell';sell_spot_side:'buy'|'sell';sell_future_side:'buy'|'sell';min_spread_floor:string;min_basis:string;max_basis:string;next_future_symbol:string;roll_start_utc:string|null;roll_end_utc:string|null};
+export type RiskPolicy={max_order_lots:string;max_open_lots:string;max_orders_per_minute:number;max_slippage:string;max_price_deviation:string;leg_timeout_ms:number;unwind_retries:number;recovery_hold_ms:number;max_reject_rate:string;reject_window_seconds:number;reject_minimum_samples:number;trading_start_utc:string;trading_end_utc:string};
+export type OperatorConfig={accounts:AccountPolicy[];symbol:SymbolPolicy;risk:RiskPolicy};
+export type TradingControl={config:OperatorConfig;revision:number;effective_mode:'read'|'trade';can_enable_trade:boolean;checks:{name:string;ok:boolean}[];blockers:string[]};
+export type PriceSource={provider:string;symbol:string;field:'bid'|'ask'};
+export type SyntheticDefinition={name:string;bid:PriceSource;ask:PriceSource;subscribed:boolean;publish_to_mt5:boolean;max_age_ms:number;min_spread_floor:string;tolerance:string};
+export type SyntheticQuote={bid:string;ask:string;spread?:string;received_at:number;age_ms:number;stale:boolean;timestamp_verified:boolean;source_time:unknown};
+export type SyntheticRow={name:string;spread?:string|null;definition:SyntheticDefinition;quotes:Record<'bid'|'ask'|'hub',SyntheticQuote|null>;expected:{bid:string|null;ask:string|null};receiving:boolean;crossed:boolean|null;mismatch:boolean|null;reason:string;can_publish:boolean};
+export type SyntheticState={revision:number;sequence:number;symbols:SyntheticRow[]};
+export type State = {synthetics?:SyntheticState;publishing?:Record<string,{status:string;ticks?:number;last_sent?:number}>;trading?:TradingControl;now:number;killed:boolean;mode:string;scheduler:string;error:string|null;connections:{mt5:Connection;bridge:Connection};settings:{mt5:{server:string;login:number;password_saved:boolean};bridge:{server:string;port:number|null;username:string;password_saved:boolean}};execution_ready:boolean;execution_reason:string;access_role:string};
+export type Action = (path:string, body:unknown, message:string,onSuccess?:(result:Row)=>void)=>Promise<boolean>;
+export const format = (value:unknown) => value===null||value===undefined?'Unavailable':Number(value).toLocaleString(undefined,{maximumFractionDigits:8});
+export const time = (value:unknown) => new Date(Number(value)*1000).toLocaleTimeString();

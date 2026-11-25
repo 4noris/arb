@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup></PropertyGroup><ItemGroup><ProjectReference Include="../Bridge.Core/Bridge.Core.csproj" /><Reference Include="FXCAPI"><HintPath>../../vendor/fxcapi/FXCAPI.dll</HintPath><Private>true</Private></Reference></ItemGroup></Project>
