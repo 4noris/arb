@@ -16,7 +16,8 @@ const OperatorSettings=React.lazy(()=>import('./operator-settings').then(module=
 function App(){
   const [visited,setVisited]=useState<Page[]>(['Dual Trade']);
   function openPage(next:Page){setPage(next);setVisited(current=>current.includes(next)?current:[...current,next]);}
-  const [page,setPage]=useState<Page>('Dual Trade'),[token,setToken]=useState(''),[input,setInput]=useState('');
+  const [page,setPage]=useState<Page>('Dual Trade');
+  const token=''; // Child requests authenticate with the signed-in browser session.
   const [connected,setConnected]=useState(false),[state,setState]=useState<State|null>(null);
   const [localAccess,setLocalAccess]=useState(false),[checkingAccess,setCheckingAccess]=useState(true);
   const [error,setError]=useState(''),[connectionError,setConnectionError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
@@ -26,18 +27,18 @@ function App(){
     async function check(){
       controller=new AbortController();
       const timeout=setTimeout(()=>controller?.abort(),5000);
-      try{const response=await fetch('/api/access',{signal:controller.signal});if(!response.ok)throw new Error();const data=await response.json();if(!stopped){setLocalAccess(data.connected===true);setCheckingAccess(false);setConnectionError('');}}
+      try{const response=await fetch('/api/access',{signal:controller.signal});if(response.status===401){location.replace('/login');return;}if(!response.ok)throw new Error();const data=await response.json();if(!stopped){if(!data.connected){location.replace('/login');return;}setLocalAccess(true);setCheckingAccess(false);setConnectionError('');}}
       catch{if(!stopped){setConnectionError('Dashboard is restarting or offline. Reconnecting automatically…');timer=setTimeout(check,2000);}}
       finally{clearTimeout(timeout);}
     }
     check();return()=>{stopped=true;clearTimeout(timer);controller?.abort();};
   },[]);
   useEffect(()=>{
-    if(!token&&!localAccess)return;let stopped=false;let socket:WebSocket|undefined;let retry:ReturnType<typeof setTimeout>|undefined;let lastMessage=Date.now();
+    if(!localAccess)return;let stopped=false;let socket:WebSocket|undefined;let retry:ReturnType<typeof setTimeout>|undefined;let lastMessage=Date.now();
     async function connect(){
       if(stopped)return;
-      if(localAccess&&!token){
-        try{const response=await fetch('/api/access',{signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error();const data=await response.json();if(stopped)return;if(!data.connected){setLocalAccess(false);setConnectionError('Local automatic access is unavailable.');return;}}
+      if(localAccess){
+        try{const response=await fetch('/api/access',{signal:AbortSignal.timeout(5000)});if(response.status===401){location.replace('/login');return;}if(!response.ok)throw new Error();const data=await response.json();if(stopped)return;if(!data.connected){location.replace('/login');return;}}
         catch{if(!stopped)retry=setTimeout(connect,2000);return;}
       }
       if(stopped)return;
@@ -45,7 +46,7 @@ function App(){
       const session=socket;
       socket.onopen=()=>{if(!stopped&&socket===session)session.send(JSON.stringify({token}));};
       socket.onmessage=e=>{if(!stopped&&socket===session){lastMessage=Date.now();let packet;try{packet=JSON.parse(e.data);}catch{setConnectionError('Invalid dashboard update. Reconnecting...');session.close();return;}if(packet.type==='quotes')setState(current=>{if(!current?.synthetics||current.synthetics.revision!==packet.revision)return current;const updates=new Map<string,Partial<import('./shared').SyntheticRow>>((packet.updates??[]).map((row:{name:string})=>[row.name,row]));return {...current,synthetics:{...current.synthetics,symbols:current.synthetics.symbols.map(row=>({...row,...updates.get(row.name)}))}};});else setState(current=>({...packet,trading:{...packet.trading,config:packet.trading?.config??current?.trading?.config}}));setConnected(true);setConnectionError('');}};
-      socket.onclose=e=>{if(stopped||socket!==session)return;setConnected(false);if(e.code===1008&&!localAccess){setState(null);setConnectionError('Access key not accepted. Check it and connect again.');setToken('');}else{setConnectionError('Dashboard connection lost. Reconnecting automatically… Displayed data may be stale.');retry=setTimeout(connect,2000);}};
+      socket.onclose=e=>{if(stopped||socket!==session)return;setConnected(false);if(e.code===1008){setState(null);location.replace('/login');}else{setConnectionError('Dashboard connection lost. Reconnecting automatically. Displayed data may be stale.');retry=setTimeout(connect,2000);}};
       socket.onerror=()=>{if(!stopped&&socket===session)setConnected(false);};
     }
     const watchdog=setInterval(()=>{if(socket?.readyState===WebSocket.OPEN&&Date.now()-lastMessage>15000){setConnected(false);socket.close();}},3000);
@@ -53,7 +54,7 @@ function App(){
   },[token,localAccess]);
   const action=useCallback<Action>(async(path,body,message,onSuccess)=>{
     if(working.current)return false;working.current=true;setBusy(true);setError('');setNotice('');
-    try{const response=await fetch('/api/'+path,{method:'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});const data=await response.json();if(!response.ok)throw new Error(response.status===403?'An operator access key is required.':typeof data.detail==='string'?data.detail:Array.isArray(data.detail)?data.detail.map((d:{loc?:string[];msg?:string})=>`${d.loc?.slice(1).join('.')??'Settings'}: ${d.msg??'Invalid value'}`).join('; '):'Check the form values and try again.');onSuccess?.(data);setNotice(message);try{const fresh=await fetch('/api/state',{headers:token?{Authorization:'Bearer '+token}:undefined,signal:AbortSignal.timeout(3000)});if(fresh.ok)setState(await fresh.json());}catch{/* Status WebSocket will refresh the header. */}return true;}
+    try{const response=await fetch('/api/'+path,{method:'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});const data=await response.json();if(response.status===401){location.replace('/login');return false;}if(!response.ok)throw new Error(response.status===403?'This action is not permitted.':typeof data.detail==='string'?data.detail:Array.isArray(data.detail)?data.detail.map((d:{loc?:string[];msg?:string})=>`${d.loc?.slice(1).join('.')??'Settings'}: ${d.msg??'Invalid value'}`).join('; '):'Check the form values and try again.');onSuccess?.(data);setNotice(message);try{const fresh=await fetch('/api/state',{headers:token?{Authorization:'Bearer '+token}:undefined,signal:AbortSignal.timeout(3000)});if(fresh.ok)setState(await fresh.json());}catch{/* Status WebSocket will refresh the header. */}return true;}
     catch(e){setError(e instanceof Error?e.message:'Connection failed. Please retry.');return false;}
     finally{working.current=false;setBusy(false);}
   },[token]);
@@ -63,7 +64,6 @@ function App(){
     <nav className="main-tabs" aria-label="Main navigation">{(['Symbols','Dual Trade','Arbitrage','Connections','Safety','Logs'] as const).map(name=><button key={name} aria-current={page===name?'page':undefined} onClick={()=>openPage(name)}>{name}</button>)}</nav>
     <main>
       {!connected&&(checkingAccess||localAccess)&&<p role="status">Connecting to bridge...</p>}
-      {!connected&&!state&&!checkingAccess&&!localAccess&&<section className="panel"><h2>Workspace access</h2><form onSubmit={e=>{e.preventDefault();setConnectionError('');setToken(input.trim());}}><label>Access key<input type="password" required autoComplete="off" value={input} onChange={e=>setInput(e.target.value)}/></label><button className="primary" disabled={!!token}>{token?'Connecting...':'Connect'}</button></form></section>}
       {connectionError&&<p role="alert" className="alert">{connectionError}</p>}
       {error&&<div role="alert" className="alert error">{error}<button type="button" aria-label="Dismiss error" onClick={()=>setError('')}>Dismiss</button></div>}
       {notice&&<div role="status" className="alert success">{notice}<button type="button" aria-label="Dismiss message" onClick={()=>setNotice('')}>Dismiss</button></div>}

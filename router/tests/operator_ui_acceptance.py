@@ -39,6 +39,7 @@ def run():
                 page.get_by_label('Username',exact=True).fill('admin')
                 page.get_by_label('Password',exact=True).fill('admin')
                 page.get_by_role('button',name='Sign in',exact=True).click()
+                expect(page.get_by_label('Access key',exact=True)).to_have_count(0)
                 page.get_by_role("button",name="Safety",exact=True).click()
                 page.get_by_role("heading",name="Safety",exact=True).wait_for()
                 expect(page.get_by_role("group",name="Operating mode",exact=True).last.get_by_role("switch",name="Trade mode",exact=True)).to_have_attribute("aria-checked","false")
