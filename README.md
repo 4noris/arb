@@ -1,5 +1,7 @@
 # MT5 synthetic bridge
 
+Dashboard access requires sign-in: username `admin`, password `admin`. The **Lock** button signs out and revokes the browser session. Sessions expire after eight hours and are invalidated on service restart. Set `ROUTER_LOGIN_USER` and `ROUTER_LOGIN_PASSWORD` in the service environment to override these defaults. Existing bearer API credentials and the dedicated native-feeder token retain their separate access controls. Credentials, tokens and runtime databases must remain outside Git.
+
 Live two-account execution, account-specific symbol search, hedge P&L and the Cross-LP Arbitrage dashboard are described in [Dual Trade](docs/DUAL_TRADE.md) and [Cross-LP math and execution limits](docs/CROSS_LP_ARBITRAGE.md). Automatic LP execution remains gated by verified venue capabilities.
 
 **Install on your MT5 server:** [Windows server setup, Git pull/push and troubleshooting](docs/SERVER_INSTALL.md). The installer builds the UI/SDK connectors, deploys the feeder, saves native output mode and starts the router on the same machine as MT5.

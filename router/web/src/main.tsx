@@ -59,7 +59,7 @@ function App(){
   },[token]);
   const ready=connected&&!busy&&state?.access_role==='operator';
   const mt5=state?.connections.mt5,bridge=state?.connections.bridge;
-  return <div className="app"><header className="app-header"><div><h1>MT5 Bridge</h1></div><div className="header-actions"><ThemeSwitch/><ConnectionStatus service="mt5" status={connected?(mt5?.status??'connecting'):'disconnected'}/><ConnectionStatus service="bridge" status={connected?(bridge?.status??'not_configured'):'disconnected'}/>{state?.trading&&<ModeControl trading={state.trading} ready={!!ready} action={action} compact/>}</div></header>
+  return <div className="app"><header className="app-header"><div><h1>MT5 Bridge</h1></div><div className="header-actions"><ThemeSwitch/><ConnectionStatus service="mt5" status={connected?(mt5?.status??'connecting'):'disconnected'}/><ConnectionStatus service="bridge" status={connected?(bridge?.status??'not_configured'):'disconnected'}/>{state?.trading&&<ModeControl trading={state.trading} ready={!!ready} action={action} compact/>}<form method="post" action="/logout"><button type="submit">Lock</button></form></div></header>
     <nav className="main-tabs" aria-label="Main navigation">{(['Symbols','Dual Trade','Arbitrage','Connections','Safety','Logs'] as const).map(name=><button key={name} aria-current={page===name?'page':undefined} onClick={()=>openPage(name)}>{name}</button>)}</nav>
     <main>
       {!connected&&(checkingAccess||localAccess)&&<p role="status">Connecting to bridge...</p>}

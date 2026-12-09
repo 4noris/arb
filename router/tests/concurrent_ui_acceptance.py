@@ -21,6 +21,7 @@ def run():
                 with sync_playwright() as p:
                     browser=p.chromium.launch(channel='chrome',headless=True);page=browser.new_page(viewport={'width':1500,'height':1000});errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
                     page.add_init_script("localStorage.setItem('running-trade-numbers-v1',JSON.stringify({'concurrent_trade_005':5,'concurrent_trade_007':7,'concurrent_trade_008':8,'concurrent_trade_009':9}));")
+                    page.request.post(url+'/login',form={'username':'admin','password':'admin'})
                     page.goto(url,wait_until='networkidle')
                     legs=[dict(connection='mt5-1',account='100',symbol='XAUUSD',side='buy',lots='0.01',deviation_points=20),dict(connection='mt5-2',account='101',symbol='GOLD',side='sell',lots='0.01',deviation_points=20)]
                     response=page.request.post(url+'/api/manual-trade',data={'revision':0,'legs':legs,'execution_mode':'normal'});assert response.ok,response.text()

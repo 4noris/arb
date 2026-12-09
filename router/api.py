@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
@@ -230,6 +230,45 @@ async def lifespan(app):
 
 app = FastAPI(title='MT5 Synthetic Bridge', lifespan=lifespan)
 local_sessions = {}
+login_failures = {}
+
+
+@app.get('/login',response_class=HTMLResponse)
+def login_page():
+    return HTMLResponse('''<!doctype html><html><meta name="viewport" content="width=device-width"><title>MT5 Bridge · Sign in</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101113;color:#eee;font:15px system-ui}form{width:280px;padding:32px;border:1px solid #333;border-radius:12px}h1{font-size:20px;margin:0 0 24px}label{display:block;margin:16px 0 6px}input,button{box-sizing:border-box;width:100%;padding:12px;border-radius:6px;border:1px solid #444;background:#202226;color:inherit}button{margin-top:24px;background:#eee;color:#111;cursor:pointer}#error{color:#ff8585}</style><form method="post" action="/login"><h1>MT5 Bridge</h1><label for="username">Username</label><input id="username" name="username" autocomplete="username" required maxlength="100"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="200"><p id="error"></p><button>Sign in</button></form><script>if(location.search.includes('error'))document.getElementById('error').textContent='Invalid username or password';</script></html>''',headers={'Cache-Control':'no-store'})
+
+
+@app.post('/login')
+async def login(request:Request):
+    from urllib.parse import parse_qs
+    if not same_origin(request):raise HTTPException(403,'Cross-origin login refused')
+    if int(request.headers.get('content-length','0'))>2048:raise HTTPException(413,'Login request too large')
+    body=await request.body()
+    if len(body)>2048:raise HTTPException(413,'Login request too large')
+    now=time.monotonic();key=request.client.host if request.client else 'unknown'
+    for host,(_,expires) in list(login_failures.items()):
+        if expires<=now:login_failures.pop(host,None)
+    count,expires=login_failures.get(key,(0,now+60))
+    if count>=10:raise HTTPException(429,'Too many login attempts; try again in one minute')
+    values=parse_qs(body.decode('utf-8',errors='replace'))
+    username=values.get('username',[''])[0];password=values.get('password',[''])[0]
+    valid_user=secrets.compare_digest(username.encode(),os.getenv('ROUTER_LOGIN_USER','admin').encode())
+    valid_password=secrets.compare_digest(password.encode(),os.getenv('ROUTER_LOGIN_PASSWORD','admin').encode())
+    if not (valid_user and valid_password):
+        if len(login_failures)<4096 or key in login_failures:login_failures[key]=(count+1,expires)
+        return RedirectResponse('/login?error=1',status_code=303)
+    login_failures.pop(key,None)
+    local_sessions.pop(request.cookies.get('router_local_session',''),None)
+    return attach_local_session(RedirectResponse('/',status_code=303),request)
+
+
+@app.post('/logout')
+def logout(request:Request):
+    if not same_origin(request):raise HTTPException(403,'Cross-origin logout refused')
+    local_sessions.pop(request.cookies.get('router_local_session',''),None)
+    response=RedirectResponse('/login',status_code=303)
+    response.delete_cookie('router_local_session')
+    return response
 
 
 def attach_local_session(response,request):
@@ -669,6 +708,14 @@ async def hedge_pnl_socket(ws:WebSocket):
 
 @app.middleware('http')
 async def no_cache(request, call_next):
+    if request.method not in ('GET','HEAD','OPTIONS') and not same_origin(request):
+        return JSONResponse({'detail':'Cross-origin request refused'},status_code=403)
+    if request.url.path not in ('/login','/health','/api/feeder/ticks'):
+        try:role(request.headers,request)
+        except HTTPException:
+            if request.url.path.startswith('/api/'):
+                return JSONResponse({'detail':'Sign in required'},status_code=401,headers={'Cache-Control':'no-store'})
+            return RedirectResponse('/login',status_code=303,headers={'Cache-Control':'no-store'})
     response = await call_next(request)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -830,8 +877,6 @@ def access(request:Request):
         actor=role(request.headers,request)
         return {'connected':True,'role':actor}
     except HTTPException:
-        if direct_local(request) and same_origin(request) and not request.headers.get('authorization'):
-            return attach_local_session(JSONResponse({'connected':True,'role':'operator'}),request)
         return {'connected':False}
 
 
@@ -1036,8 +1081,6 @@ def index(request:Request):
     if not path.exists():
         raise HTTPException(503,'Build the dashboard first')
     response=FileResponse(path)
-    if direct_local(request) and same_origin(request):
-        attach_local_session(response,request)
     return response
 
 

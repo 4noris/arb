@@ -34,6 +34,7 @@ def run():
                 browser=playwright.chromium.launch(channel='chrome',headless=True,args=['--renderer-process-limit=1','--js-flags=--max-old-space-size=128'])
                 page=browser.new_page(viewport=dict(width=1440,height=1000));errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 page.add_init_script("const NativeSocket=window.WebSocket;window.WebSocket=class extends NativeSocket{constructor(...args){super(...args);if(String(args[0]).endsWith('/ws')){window.__dashboardSocket=this;this.addEventListener('open',()=>{if(window.__dropDashboard)this.close();});}if(String(args[0]).endsWith('/ws/hedge-pnl')){window.__testHedgeSocket=this;this.addEventListener('message',event=>{if(window.__dropHedgeUpdates)event.stopImmediatePropagation();});}if(String(args[0]).endsWith('/ws/execution-requests')){window.__testTradeSocket=this;window.__tradeConnections=(window.__tradeConnections??0)+1;this.addEventListener('message',event=>{if(window.__dropTradeResult){try{if(JSON.parse(event.data).type==='result'){window.__dropTradeResult=false;event.stopImmediatePropagation();}}catch{}}});}}};")
+                page.request.post(url+'/login',form={'username':'admin','password':'admin'})
                 page.goto(url,wait_until='networkidle')
                 expect(page.get_by_role('heading',name='Dual Trade',exact=True)).to_be_visible()
                 nav=page.get_by_role('navigation',name='Main navigation')

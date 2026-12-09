@@ -34,6 +34,11 @@ def run():
                 page=browser.new_page(viewport=dict(width=1440,height=1100),accept_downloads=True)
                 errors=[];page.on("pageerror",lambda error:errors.append(str(error)))
                 page.goto(url,wait_until="networkidle")
+                expect(page.get_by_role('button',name='Sign in',exact=True)).to_be_visible()
+                assert page.request.get(url+'/api/state').status==401
+                page.get_by_label('Username',exact=True).fill('admin')
+                page.get_by_label('Password',exact=True).fill('admin')
+                page.get_by_role('button',name='Sign in',exact=True).click()
                 page.get_by_role("button",name="Safety",exact=True).click()
                 page.get_by_role("heading",name="Safety",exact=True).wait_for()
                 expect(page.get_by_role("group",name="Operating mode",exact=True).last.get_by_role("switch",name="Trade mode",exact=True)).to_have_attribute("aria-checked","false")
@@ -77,6 +82,9 @@ def run():
                 page.set_viewport_size(dict(width=390,height=844))
                 assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth"),"Mobile overflow"
                 assert not errors,errors
+                page.get_by_role('button',name='Lock',exact=True).click()
+                expect(page.get_by_role('button',name='Sign in',exact=True)).to_be_visible()
+                assert page.request.get(url+'/api/state').status==401
                 browser.close()
             print("PASS: isolated UI disabled mode readiness, account/risk/symbol save, reload persistence, secret-free export, read-mode stop and mobile layout")
         finally:
