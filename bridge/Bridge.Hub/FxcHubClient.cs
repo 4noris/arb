@@ -15,6 +15,7 @@ namespace Bridge.Hub
     // This adapter is deliberately read-only until order ownership and wire-side semantics are confirmed.
     public sealed class FxcHubClient : IHubClient
     {
+        public bool IsSimulation => false;
         readonly BridgeConfig c; readonly ApiConnector api; readonly BlockingCollection<IJsonObject> inbox = new BlockingCollection<IJsonObject>(4096);
         readonly ConcurrentDictionary<string, TaskCompletionSource<IJsonObject>> pending = new ConcurrentDictionary<string, TaskCompletionSource<IJsonObject>>(); readonly object requestGate = new object(); readonly CancellationTokenSource stop = new CancellationTokenSource(); readonly Task worker; readonly Task reconnect;
         volatile bool overflow; public bool Connected => api.IsLoggedOn && !overflow; public DateTime UtcNow => ApiConnector.GetTime().ToUniversalTime(); public int InPacketQueue => api.InPacketQueue + inbox.Count; public int OutPacketQueue => api.OutPacketQueue;

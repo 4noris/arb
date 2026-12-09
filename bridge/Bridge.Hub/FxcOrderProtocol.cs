@@ -19,6 +19,7 @@ namespace Bridge.Hub
         public static IJsonObject BuildMarketOrder(LegOrder leg, ulong persistentOrderId, string platformId)
         {
             if (leg == null) throw new ArgumentNullException(nameof(leg));
+            if(leg.CloseOfChildId!=null) throw new NotSupportedException("Position-targeted FxCubic closing semantics are unverified; no net reversal fallback is allowed");
             if (persistentOrderId == 0 || string.IsNullOrWhiteSpace(platformId) ||
                 string.IsNullOrWhiteSpace(leg.Id) || string.IsNullOrWhiteSpace(leg.ParentId) ||
                 string.IsNullOrWhiteSpace(leg.Account) || string.IsNullOrWhiteSpace(leg.Provider) ||
@@ -46,6 +47,15 @@ namespace Bridge.Hub
             return new[] { BuildMarketOrder(legs[0], durableIds[0], platformId), BuildMarketOrder(legs[1], durableIds[1], platformId) };
         }
         // A request acknowledgement is NOT replay completion. Do not pass it to ExecutionEngine.Start.
+        public static IJsonObject[] BuildReplicatedPair(IReadOnlyList<LegOrder> legs,IReadOnlyList<ulong> durableIds,string platformId)
+        {
+            if(legs==null||durableIds==null||legs.Count!=2||durableIds.Count!=2||durableIds[0]==durableIds[1]||
+               legs.Any(x=>x==null||x.Unwind||x.CloseOfChildId!=null||x.Lots<=0||x.OuncesPerLot<=0||x.OuncesPerContract<=0||x.QuantityStep<=0)||
+               legs[0].Id==legs[1].Id||legs[0].Provider==legs[1].Provider||legs[0].ParentId!=legs[1].ParentId||legs[0].Account!=legs[1].Account||legs[0].Side==legs[1].Side||legs[0].Lots!=legs[1].Lots||
+               legs.Any(x=>x.Contracts*x.OuncesPerContract!=x.Lots*x.OuncesPerLot||x.Contracts%x.QuantityStep!=0))
+                throw new ArgumentException("Two opposing equal-lot children with exact LP contract conversion required");
+            return new[]{BuildMarketOrder(legs[0],durableIds[0],platformId),BuildMarketOrder(legs[1],durableIds[1],platformId)};
+        }
         public static IJsonObject FullOrderReplayRequest() => new JsonObject
         {
             ["type"] = "orders", ["updatestamp"] = DateTime.MinValue

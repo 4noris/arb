@@ -203,8 +203,18 @@ class SyntheticTests(unittest.TestCase):
         import threading
         worker=self.worker();api=Mock();api.TickLast.return_value=[SimpleNamespace(bid=100.1,ask=100.3,datetime_msc=100000)]
         job=dict(kind='tick',symbol='XAUFUT',done=threading.Event(),result=None,error=None)
-        worker._directory(api,job)
+        with patch.dict('sys.modules',{'MT5Manager':SimpleNamespace(LastError=lambda:(0,0,'OK'))}):worker._directory(api,job)
         self.assertTrue(job['result']['available']);self.assertEqual(job['result']['bid'],'100.1');api.TickAdd.assert_not_called()
+
+    def test_native_tick_readback_never_marks_invalid_or_crossed_quotes_available(self):
+        import threading
+        for bid,ask in ((101,100),(0,100),(-1,100),(float('inf'),float('inf')),(100,float('nan'))):
+            worker=self.worker();api=Mock()
+            api.TickLast.return_value=[SimpleNamespace(bid=bid,ask=ask,datetime_msc=100000)]
+            job=dict(kind='tick',symbol='XAUFUT',done=threading.Event(),result=None,error=None)
+            with patch.dict('sys.modules',{'MT5Manager':SimpleNamespace(LastError=lambda:(0,0,'OK'))}):worker._directory(api,job)
+            self.assertFalse(job['result']['available']);self.assertTrue(job['done'].is_set())
+            api.TickAdd.assert_not_called()
 
     def test_mt5_output_timestamp_tracks_broker_clock_and_expires(self):
         worker=self.worker();server_ms=int((self.now+7203)*1000)

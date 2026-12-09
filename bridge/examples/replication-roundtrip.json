@@ -1,0 +1,4 @@
+[
+  {"Id":"replicated-buy-001","Account":"SIM-CLIENT","Symbol":"XAUFUT","Side":"Buy","Lots":0.01},
+  {"Id":"replicated-close-001","Account":"SIM-CLIENT","Symbol":"XAUFUT","Side":"Sell","Lots":0.01,"CloseOf":"replicated-buy-001"}
+]

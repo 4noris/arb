@@ -34,3 +34,23 @@ The local UI is now Symbols / Connections / Safety. `router/mt5_bridge.py` provi
 Price-path verification update: actual provider events omit action, and the SDK's Local-kind .NET tick dates require the negotiated Hub timezone. The running bridge now calibrates source freshness with GetServerTime, and native MT5 output uses observed broker-clock milliseconds. The configured XAUFUT feed was verified through an independent Manager connection after the operator requested live price output. This does not resolve live order takeover/side/report/replay blockers or terminal-group delivery verification.
 
 Official package inspection is recorded in [OFFICIAL_SDK_REVIEW.md](OFFICIAL_SDK_REVIEW.md). The package contains SendPrice and an empty FXCAPI.xml members section. Request payload construction is now verified offline; client completion and exclusive ownership remain unestablished.
+
+
+## Updated close requirement: volume reduction (2026-12-08)
+
+The operator requests closing volume, not ticket-specific close-by. LP execution may therefore use an opposite-side market order to reduce a verified net position; ticket-targeted close is not a product requirement. The PDF section 4.11 example uses PositionMode.Net and PositionAccountMode.Global. This documents request fields, not the selected providers' actual netting scope or reduce-only enforcement.
+
+Before live volume closing, verify the netting key (platform/account/subaccount/provider/symbol), actual net quantity and direction, account mode, in-flight orders and external activity. Reserve the requested reduction against confirmed remaining exposure, serialize competing reductions for the same netting key and never send more than the currently free net quantity. Retain unique pair/leg/request identities for internal attribution even though the LP position is aggregated; do not imply exact broker-ticket PnL attribution from local pairing.
+
+Opposite orders on hedging accounts can increase gross exposure. A snapshot followed by an order is not an atomic reduce-only guarantee; verified server-side reduction semantics or exclusive position ownership is required. Unknown outcomes remain reserved until authoritative reconciliation. A rejected or partial reduction retains and reports the remainder; never reopen the successfully reduced side. Client ownership/completion and authoritative provider report/replay verification still block live activation independently of this changed close requirement.
+
+
+## Confirmed operator topology: MT5 hedging, LP netting (2026-12-08)
+
+The operator confirms MT5 client accounts use hedging and LP accounts use netting. This supersedes the open question about intended account behavior; it is an operator-provided deployment requirement, not a verified API execution trace.
+
+Track each MT5 parent position/ticket separately and associate unique internal pair/leg IDs with its filled quantities. A client close must close the intended MT5 hedging position through the verified client lifecycle; merely submitting an opposite MT5 market order can create another position. At each LP, operate on aggregate signed quantity for its actual netting key. Recompute the desired LP net exposure from all remaining client obligations, reserve in-flight adjustments, and reconcile the difference against authoritative LP exposure before any retry. Do not apply MT5 hedging-ticket semantics to LP netting positions.
+
+Important offset example: one client BUY and one equal client SELL can produce zero LP net exposure. Closing only the BUY leaves the SELL obligation, so the LP target becomes short Spot / long Futures. Establishing that required residual hedge is not undoing a successful close. A simplistic rule allowing only reduction of current absolute LP net volume cannot correctly support this topology; choose a verified target-net reconciliation design or constrain admissions to prevent offsetting client obligations.
+
+When an LP adjustment fails, retain the already confirmed adjustment, report actual and target exposure plus the remaining difference, and never issue a compensating reopen merely to restore the pre-close pair. Account mode does not resolve exclusive client-order ownership, ordinary-route suppression, client confirmation or cumulative report/replay semantics. Live execution remains blocked pending those verified contracts.

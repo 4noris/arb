@@ -35,3 +35,17 @@ Automatic recovery is compensation, not transactional rollback. Never retry an u
 ## Supported product alternative
 
 FxCubic documents native A-book synthetic execution with leg confirmation before client confirmation: https://fxcubic.com/technology/ . This is a possible route around a custom takeover adapter, subject to installation/version/configuration verification. See [NATIVE_SYNTHETIC_EXECUTION.md](NATIVE_SYNTHETIC_EXECUTION.md). The installed SDK ordercheck implementation sends only the Boolean result and does not encode modified OrderData.
+
+
+## Local folder and bundled sender review (2026-12-08)
+
+Inspected `D:/FxCEngines/FXCAPI`, including the newly supplied sender executables, without launching them. Hashes and findings are recorded in [the folder review](../evidence/fxcapi-folder-review-2026-12-08.json). Root/Core DLLs, PDF and ApiTester source exactly match the prior official package. The referenced Downloads folder is absent on this host; the supplied D: folder is present.
+
+Static ILSpy inspection of the .NET bundles found:
+
+- `OrderSender.exe` constructs manual `SendOrders` requests with configurable platform/account/symbol/side/quantity, `provider` empty, and unique order IDs from local ticks plus an index. This confirms an order-submission example, not parent takeover or verified provider-targeted position closing.
+- Its `OnOrderCheck` returns false. Its response handler increments a receive counter for a nonzero status; it is not a cumulative fill/reject/partial/reconciliation implementation.
+- Its embedded SDK sends one order packet per child under shared UID/context. Its order-check response contains only a Boolean result; ref OrderData mutations are not encoded back as a client completion.
+- `FXCMarkupSender.exe` manages runtime symbol/provider markups. The reviewed application code contains no dual-LP lifecycle, position-targeted close or exposure-recovery implementation. Its rule callback matches EURUSD as in the tester.
+
+The package proves that order requests can be constructed; it does not establish this installation's route ownership, client completion, authoritative LP position replay, targeted close semantics or actual LP volume rules. No live guard was removed, no order was sent, no sender was launched, and no SDK binary or Hub configuration was replaced.

@@ -1,5 +1,7 @@
 # MT5 synthetic bridge
 
+Live two-account execution, account-specific symbol search, hedge P&L and the Cross-LP Arbitrage dashboard are described in [Dual Trade](docs/DUAL_TRADE.md) and [Cross-LP math and execution limits](docs/CROSS_LP_ARBITRAGE.md). Automatic LP execution remains gated by verified venue capabilities.
+
 **Install on your MT5 server:** [Windows server setup, Git pull/push and troubleshooting](docs/SERVER_INSTALL.md). The installer builds the UI/SDK connectors, deploys the feeder, saves native output mode and starts the router on the same machine as MT5.
 
 Native Gateway API TOB feeder staging build: [native/README.md](native/README.md). The live bridge continues using Manager output by default. The watchdog now retains seven days of SDK daily diagnostic logs; audit history and MT5 caches are preserved. Retired code cleanup is recorded in [CLEANUP.md](CLEANUP.md).

@@ -6,10 +6,20 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parents[2]
 
 
+class TestDirectory(tempfile.TemporaryDirectory):
+    def cleanup(self):
+        # Windows scanners may retain a just-closed SQLite file briefly.
+        for attempt in range(10):
+            try:return super().cleanup()
+            except PermissionError:
+                if attempt==9:raise
+                time.sleep(.1)
+
+
 def run():
-    with tempfile.TemporaryDirectory(prefix='synthetic-ui-') as tmp:
+    with TestDirectory(prefix='synthetic-ui-') as tmp:
         with socket.socket() as listener:listener.bind(('127.0.0.1',0));port=listener.getsockname()[1]
-        env=dict(os.environ,ROUTER_DATABASE_URL='sqlite:///'+str(Path(tmp)/'test.db'),ROUTER_CONNECTIONS_PATH=str(Path(tmp)/'empty.json'),ROUTER_LOCAL_AUTO_CONNECT='1',ROUTER_OPERATOR_TOKEN='isolated-synthetic-ui',ROUTER_VIEWER_TOKEN='isolated-viewer')
+        env=dict(os.environ,ROUTER_DATABASE_URL='sqlite:///'+str(Path(tmp)/'test.db'),ROUTER_ARBITRAGE_DATABASE=str(Path(tmp)/'arbitrage.db'),ROUTER_MANUAL_LIVE_DATABASE=str(Path(tmp)/'manual.db'),ROUTER_CONNECTIONS_PATH=str(Path(tmp)/'empty.json'),ROUTER_LOCAL_AUTO_CONNECT='1',ROUTER_OPERATOR_TOKEN='isolated-synthetic-ui',ROUTER_VIEWER_TOKEN='isolated-viewer')
         log=open(Path(tmp)/'server.log','w',encoding='utf8')
         proc=subprocess.Popen([sys.executable,'-m','uvicorn','router.tests.ui_fixture_app:app','--host','127.0.0.1','--port',str(port),'--no-access-log'],cwd=ROOT,env=env,stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         url=f'http://127.0.0.1:{port}'
@@ -21,12 +31,177 @@ def run():
                 except Exception:time.sleep(.1)
             else:raise RuntimeError('Test startup timeout')
             with sync_playwright() as playwright:
-                browser=playwright.chromium.launch(channel='chrome',headless=True)
+                browser=playwright.chromium.launch(channel='chrome',headless=True,args=['--renderer-process-limit=1','--js-flags=--max-old-space-size=128'])
                 page=browser.new_page(viewport=dict(width=1440,height=1000));errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+                page.add_init_script("const NativeSocket=window.WebSocket;window.WebSocket=class extends NativeSocket{constructor(...args){super(...args);if(String(args[0]).endsWith('/ws')){window.__dashboardSocket=this;this.addEventListener('open',()=>{if(window.__dropDashboard)this.close();});}if(String(args[0]).endsWith('/ws/hedge-pnl')){window.__testHedgeSocket=this;this.addEventListener('message',event=>{if(window.__dropHedgeUpdates)event.stopImmediatePropagation();});}if(String(args[0]).endsWith('/ws/execution-requests')){window.__testTradeSocket=this;window.__tradeConnections=(window.__tradeConnections??0)+1;this.addEventListener('message',event=>{if(window.__dropTradeResult){try{if(JSON.parse(event.data).type==='result'){window.__dropTradeResult=false;event.stopImmediatePropagation();}}catch{}}});}}};")
                 page.goto(url,wait_until='networkidle')
-                expect(page.get_by_role('heading',name='Symbols',exact=True)).to_be_visible()
+                expect(page.get_by_role('heading',name='Dual Trade',exact=True)).to_be_visible()
                 nav=page.get_by_role('navigation',name='Main navigation')
-                assert nav.get_by_role('button').all_text_contents()==['Symbols','Connections','Safety','Logs']
+                assert nav.get_by_role('button').all_text_contents()==['Symbols','Dual Trade','Arbitrage','Connections','Safety','Logs']
+                nav.get_by_role('button',name='Dual Trade',exact=True).click()
+                expect(page.get_by_role('heading',name='Dual Trade',exact=True)).to_be_visible()
+                for index in range(2):
+                    account=page.get_by_role('group',name=f'Account {index+1} - connected',exact=True)
+                    account.get_by_label('MT5 login',exact=True).fill(str(100+index))
+                    account.get_by_role('option',name=str(100+index),exact=False).click()
+                    account.get_by_label('Symbol',exact=True).fill('XAUUSD' if index==0 else 'GOLD')
+                    account.get_by_role('option',name='XAUUSD' if index==0 else 'GOLD',exact=False).click()
+                page.wait_for_function('window.__tradeConnections>=1')
+                connections_before_save=page.evaluate('window.__tradeConnections')
+                page.get_by_role('button',name='Save settings',exact=True).click()
+                expect(page.get_by_role('status').filter(has_text='Trade settings saved')).to_be_visible()
+                assert page.evaluate('window.__tradeConnections')==connections_before_save,'Saving reconnected the trading socket'
+                bridge_switch=page.get_by_role('switch',name='Bridge execution',exact=True)
+                expect(bridge_switch).to_have_attribute('aria-checked','false')
+                expect(bridge_switch).to_be_disabled()
+                saved_bridge=page.request.get(url+'/api/manual-trade').json()
+                response=page.request.post(url+'/api/manual-trade',data={'revision':saved_bridge['revision'],'legs':saved_bridge['legs'],'execution_mode':'bridge'})
+                assert response.ok
+                page.reload(wait_until='networkidle')
+                expect(bridge_switch).to_have_attribute('aria-checked','true')
+                expect(bridge_switch).to_be_enabled()
+                expect(page.get_by_role('status').filter(has_text='Bridge LP execution is not verified')).to_be_visible()
+                expect(page.get_by_role('switch',name='Trade mode',exact=True)).to_be_disabled()
+                expect(page.get_by_role('button',name='Place both trades',exact=True).first).to_be_disabled()
+                bridge_switch.click()
+                page.get_by_role('button',name='Save settings',exact=True).click()
+                expect(page.get_by_role('switch',name='Trade mode',exact=True)).to_be_enabled()
+                page.get_by_role('switch',name='Trade mode',exact=True).click()
+                expect(page.get_by_role('switch',name='Trade mode',exact=True)).to_have_attribute('aria-checked','true')
+                page.get_by_role('group',name='Account 1 - connected',exact=True).get_by_label('Lots',exact=True).fill('0.10')
+                page.get_by_role('group',name='Account 2 - connected',exact=True).get_by_label('Lots',exact=True).fill('0.20')
+                expect(page.get_by_role('button',name='Place both trades',exact=True).first).to_be_enabled()
+                page.get_by_role('region',name='Live price comparison',exact=True).get_by_role('button',name='Place both trades',exact=True).click()
+                expect(page.get_by_role('heading',name='Trade result: filled',exact=True)).to_be_visible()
+                expect(page.get_by_role('cell',name='filled',exact=True)).to_have_count(2)
+                opening_id=page.locator('div[aria-live="polite"]').filter(has=page.get_by_role('heading',name='Trade result: filled',exact=True)).locator('p').first.inner_text().split('Request: ')[1].split('.')[0]
+                opening=page.request.get(url+'/api/manual-trade/live/'+opening_id).json()
+                assert [leg['lots'] for leg in opening['settings']['legs']]==['0.10','0.20']
+                saved=page.request.get(url+'/api/manual-trade').json()
+                assert [leg['lots'] for leg in saved['legs']]==['0.01','0.01']
+                page.get_by_role('group',name='Account 1 - connected',exact=True).get_by_label('Lots',exact=True).fill('0.01')
+                page.get_by_role('group',name='Account 2 - connected',exact=True).get_by_label('Lots',exact=True).fill('0.01')
+                expect(page.get_by_role('switch',name='Hedge PnL monitor',exact=True)).to_have_attribute('aria-checked','true')
+                expect(page.locator('.pnl-account')).to_have_count(2)
+                expect(page.locator('.pnl-totals')).to_contain_text('23.65')
+                expect(page.locator('.pnl-totals')).to_contain_text('224.85')
+                expect(page.locator('.pnl-status')).to_contain_text('Live')
+                expect(page.locator('.live-quote-chart svg')).to_have_count(2)
+                expect(page.locator('.chart-bid').first).to_have_attribute('d',__import__('re').compile('^M'))
+                running=page.get_by_role('region',name='Running positions',exact=True)
+                expect(running).to_contain_text('124.25')
+                expect(running).to_contain_text('-100.60')
+                expect(running).to_contain_text('100-1')
+                expect(running).to_contain_text('101-2')
+                expect(page.get_by_role('button',name='Close both',exact=True)).to_be_disabled()
+                running.get_by_role('checkbox').first.check()
+                expect(page.get_by_role('button',name='Close both',exact=True)).to_be_enabled()
+                previous_request=page.locator('div[aria-live="polite"]').filter(has=page.get_by_role('heading',name='Trade result: filled',exact=True)).locator('p').first.inner_text()
+                expect(running.locator('tfoot')).to_contain_text('23.65')
+                expect(running.locator('tfoot')).to_contain_text('224.85')
+                pair_close=running.get_by_role('button',name=__import__('re').compile('^Close pair '))
+                expect(pair_close).to_have_count(1,timeout=10000)
+                expect(pair_close).to_be_enabled()
+                expect(running.locator('tbody')).to_contain_text('224.85')
+                page.get_by_role('group',name='Account 1 - connected',exact=True).get_by_label('Lots',exact=True).fill('0.02')
+                expect(pair_close).to_be_enabled()
+                refresh_requests=[]
+                page.on('request',lambda request:refresh_requests.append(request.url) if request.url.endswith('/api/hedge-pnl') else None)
+                page.evaluate('window.__dropTradeResult=true;window.__dropHedgeUpdates=true;window.__dropDashboard=true;window.__dashboardSocket.close()')
+                expect(page.get_by_text('Dashboard disconnected',exact=True)).to_be_visible()
+                expect(pair_close).to_be_enabled()
+                expect(page.get_by_role('button',name='Close both',exact=True)).to_be_enabled()
+                pair_close.click()
+                expect(page.locator('div[aria-live="polite"]').filter(has=page.get_by_role('heading',name='Trade result: filled',exact=True)).locator('p').first).not_to_have_text(previous_request)
+                expect(pair_close).to_be_enabled(timeout=10000)
+                assert refresh_requests,'Missing read-only position refresh fallback'
+                page.evaluate('window.__dropHedgeUpdates=false;window.__dropDashboard=false')
+                expect(page.get_by_text('Dashboard connected',exact=True)).to_be_visible(timeout=10000)
+                page.get_by_role('group',name='Account 1 - connected',exact=True).get_by_label('Lots',exact=True).fill('0.01')
+                expect(page.get_by_role('button',name='Place both trades',exact=True).first).to_be_enabled()
+                close_id=page.locator('div[aria-live="polite"]').filter(has=page.get_by_role('heading',name='Trade result: filled',exact=True)).locator('p').first.inner_text().split('Request: ')[1].split('.')[0]
+                close_record=page.request.get(url+'/api/manual-trade/live/'+close_id).json()
+                assert close_record['operation']=='close',close_record
+                assert [leg['position_id'] for leg in close_record['settings']['legs']]==['1','2']
+                assert [leg['side'] for leg in close_record['settings']['legs']]==['sell','buy']
+                page.get_by_label('Pairs',exact=True).fill('3')
+                page.get_by_role('button',name='Place 3 pairs',exact=True).first.click()
+                expect(page.get_by_role('status').filter(has_text=__import__('re').compile(r'Batch .*3 / 3.*completed'))).to_be_visible()
+                records=page.request.get(url+'/api/manual-trade/history').json()['items']
+                batch_records=[row for row in records if row['request_id'].startswith('b-')]
+                assert len(batch_records)==3,batch_records
+                assert len({leg['client_order_id'] for row in batch_records for leg in row['legs']})==6
+                expect(page.get_by_role('button',name='Close all',exact=True)).to_be_enabled()
+                page.get_by_role('button',name='Close all',exact=True).click()
+                expect(page.get_by_role('status').filter(has_text=__import__('re').compile(r'Close all .*1 / 1.*completed'))).to_be_visible()
+                latest=page.request.get(url+'/api/manual-trade/history').json()['items'][0]
+                assert latest['operation']=='close' and [leg['position_id'] for leg in latest['settings']['legs']]==['1','2']
+                page.get_by_label('Pairs',exact=True).fill('1')
+                running.get_by_role('checkbox').first.check()
+                old_trade_connections=page.evaluate('window.__tradeConnections')
+                page.evaluate("window.__testTradeSocket.dispatchEvent(new MessageEvent('message',{data:'{invalid-json'}))")
+                page.wait_for_function('window.__tradeConnections>'+str(old_trade_connections))
+                expect(page.get_by_role('button',name='Place both trades',exact=True).first).to_be_enabled(timeout=10000)
+                page.evaluate("window.__dashboardSocket.dispatchEvent(new MessageEvent('message',{data:'{invalid-json'}))")
+                expect(page.get_by_text('Dashboard disconnected',exact=True)).to_be_visible()
+                expect(page.get_by_role('button',name='Close both',exact=True)).to_be_enabled()
+                expect(page.get_by_text('Dashboard connected',exact=True)).to_be_visible(timeout=10000)
+                page.reload(wait_until='networkidle')
+                running.get_by_role('checkbox').first.check()
+                comparison=page.get_by_role('region',name='Live price comparison',exact=True)
+                expect(comparison).to_be_visible()
+                def metric(label):return comparison.locator('.comparison-metrics>div').filter(has=page.get_by_text(label,exact=True)).locator('dd')
+                page.request.post(url+'/__test__/account-price',data={'quotes':[
+                    {'symbol':'XAUUSD','bid':'100.00','ask':'102.00'},
+                    {'symbol':'GOLD','bid':'103.00','ask':'105.00'}]})
+                expect(metric('H → L')).to_have_text('1.00')
+                expect(metric('L → H')).to_have_text('5.00')
+                expect(metric('Gap difference')).to_have_text('4.00')
+                expect(comparison.locator('.comparison-order')).to_contain_text('H: GOLD')
+                page.request.post(url+'/__test__/account-price',data={'symbol':'GOLD','bid':'99.00','ask':'101.00'})
+                expect(metric('H → L')).to_have_text('-1.00')
+                expect(comparison.locator('.comparison-order')).to_contain_text('H: XAUUSD')
+                expect(metric('Daily min H → L')).to_have_text('-1.00')
+                expect(metric('Daily max L → H')).to_have_text('5.00')
+                page.request.post(url+'/__test__/account-price',data={'symbol':'GOLD','bid':'110','ask':'100'})
+                expect(comparison.get_by_text('Delayed',exact=True)).to_be_visible()
+                expect(metric('H → L')).to_have_text('-1.00')
+                expect(page.locator('.pnl-account').nth(1).locator('.arb-bidask strong').first).to_have_text('99.00')
+                expect(page.get_by_role('button',name='Close both',exact=True)).to_be_enabled()
+                expect(metric('Daily min H → L')).to_have_text('-1.00')
+                page.request.post(url+'/__test__/account-price',data={'symbol':'GOLD','bid':'99.00','ask':'101.00'})
+                expect(metric('H → L')).to_have_text('-1.00')
+                page.evaluate("window.__stableCards=[...document.querySelectorAll('.pnl-account')]")
+                page.request.post(url+'/__test__/monitor-fault',data={'enabled':True})
+                expect(page.locator('.pnl-status')).to_contain_text(__import__('re').compile('delayed',__import__('re').I))
+                expect(page.locator('.pnl-account')).to_have_count(2)
+                expect(page.locator('.pnl-totals')).to_contain_text('23.65')
+                expect(page.get_by_role('button',name='Close both',exact=True)).to_be_enabled()
+                assert page.evaluate("window.__stableCards.every((node,index)=>node===document.querySelectorAll('.pnl-account')[index])")
+                page.request.post(url+'/__test__/monitor-fault',data={'enabled':False})
+                expect(page.locator('.pnl-status')).to_contain_text('Live',timeout=10000)
+                expect(page.get_by_role('button',name='Close both',exact=True)).to_be_enabled()
+                assert page.evaluate("window.__stableCards.every((node,index)=>node===document.querySelectorAll('.pnl-account')[index])")
+                burst=page.request.get(url+'/api/hedge-pnl').json()
+                page.evaluate("""data=>{window.__mutations=0;window.__observer=new MutationObserver(records=>window.__mutations+=records.length);window.__observer.observe(document.querySelector('.pnl-account-grid'),{subtree:true,childList:true,attributes:true,characterData:true});for(let index=0;index<2000;index++){const value=structuredClone(data);value.type='hedge_pnl';value.sequence=1000000+index;value.status='live';value.age_ms=0;value.accounts[0].quote={status:'fresh',bid:(100+index/100).toFixed(2),ask:(100.2+index/100).toFixed(2),spread:'0.20'};if(index===500)value.accounts[0].quote={status:'fresh',bid:'1.00',ask:'400.00',spread:'399.00'};window.__testHedgeSocket.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(value)}));}}""",burst)
+                expect(page.locator('.pnl-account').first.locator('.arb-bidask strong').first).to_have_text('119.99')
+                assert page.evaluate("window.__stableCards.every((node,index)=>node===document.querySelectorAll('.pnl-account')[index])")
+                expect(metric('Daily min H → L')).to_have_text('-100.00')
+                assert page.evaluate('window.__mutations')<150,'Burst caused excessive DOM mutations'
+                page.evaluate('window.__observer.disconnect();window.__testHedgeSocket.close()')
+                expect(page.locator('.pnl-status')).to_contain_text(__import__('re').compile('delayed',__import__('re').I))
+                expect(page.locator('.pnl-status')).to_contain_text('Live',timeout=10000)
+                page.get_by_role('button',name='Switch to light theme',exact=True).click()
+                expect(page.locator('html')).to_have_attribute('data-theme','light')
+                page.get_by_role('button',name='Switch to dark theme',exact=True).click()
+                expect(page.locator('html')).to_have_attribute('data-theme','dark')
+                screenshots=ROOT/'logs'/'ui-checks';screenshots.mkdir(parents=True,exist_ok=True)
+                page.screenshot(path=str(screenshots/'hedge-desktop.png'),full_page=False)
+                page.set_viewport_size(dict(width=390,height=844))
+                assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
+                page.screenshot(path=str(screenshots/'hedge-mobile.png'),full_page=False)
+                page.set_viewport_size(dict(width=1440,height=1000))
+                nav.get_by_role('button',name='Symbols',exact=True).click()
                 row=page.get_by_role('row').filter(has=page.get_by_text('XAUFUT',exact=True))
                 row.get_by_role('button',name='Edit',exact=True).click()
                 page.get_by_label('BID LP',exact=True).fill('BID_LP')
@@ -48,7 +223,8 @@ def run():
                 definition=state['synthetics']['symbols'][0]['definition']
                 assert definition['ask']['field']=='bid' and not definition['publish_to_mt5']
                 assert state['trading']['effective_mode']=='read'
-                page.reload(wait_until='networkidle')
+                page.reload(wait_until='domcontentloaded')
+                page.get_by_role('navigation',name='Main navigation').get_by_role('button',name='Symbols',exact=True).click()
                 row=page.get_by_role('row').filter(has=page.get_by_text('XAUFUT',exact=True))
                 expect(row).to_contain_text('ASK_LP')
                 row.get_by_role('switch',name='Live feed XAUFUT',exact=True).click()
@@ -78,11 +254,44 @@ def run():
                 expect(second).to_contain_text('3,001')
                 second.get_by_role('button',name='Remove',exact=True).click()
                 expect(second).to_have_count(0)
+                nav.get_by_role('button',name='Arbitrage',exact=True).click()
+                expect(page.get_by_role('heading',name='Account prices',exact=True)).to_be_visible()
+                expect(page.get_by_label('Economic instrument ID',exact=True)).to_have_count(0)
+                expect(page.locator('.arbitrage-desk .hedge-monitor .pnl-account')).to_have_count(2)
+                expect(page.locator('.arbitrage-desk .arb-best')).to_have_count(0)
+                expect(page.locator('.arbitrage-desk .comparison-order')).to_contain_text('H:')
+                from router.tests.test_arbitrage import config as arb_config
+                strategy=arb_config(max_quote_age_ms=5000,max_feed_latency_ms=2000,max_quote_skew_ms=5000).model_dump(mode='json')
+                strategy['lp1'].update(provider='BID_LP',symbol='BID_CONTRACT')
+                strategy['lp2'].update(provider='ASK_LP',symbol='ASK_CONTRACT')
+                configured=page.request.post(url+'/api/arbitrage',data={'revision':0,'config':strategy})
+                assert configured.status==200,configured.text()
+                page.set_viewport_size(dict(width=1440,height=1000))
+                nav.get_by_role('button',name='Arbitrage',exact=True).click()
+                expect(page.get_by_role('heading',name='Cross-LP Arbitrage',exact=True)).to_be_visible()
+                page.request.post(url+'/__test__/price',data=dict(provider='BID_LP',symbol='BID_CONTRACT',bid='100',ask='100.1'))
+                page.request.post(url+'/__test__/price',data=dict(provider='ASK_LP',symbol='ASK_CONTRACT',bid='100.5',ask='100.6'))
+                expect(page.locator('.arb-directions').first).to_contain_text('3.1')
+                expect(page.get_by_role('switch',name='Automatic arbitrage execution',exact=True)).to_be_disabled()
+                expect(page.get_by_text('Monitoring available · LP execution unavailable',exact=True)).to_be_visible()
+                expect(page.get_by_text('Indicative edge · execution blocked',exact=True)).to_be_visible()
+                math_text=page.locator('.arb-math-note').inner_text()
+                assert chr(215) in math_text and chr(247) in math_text and '?' not in math_text
+                page.screenshot(path=str(screenshots/'arbitrage-desktop.png'),full_page=False)
                 page.set_viewport_size(dict(width=390,height=844))
                 assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
+                page.screenshot(path=str(screenshots/'arbitrage-mobile.png'),full_page=False)
+                # Legacy aggregate flags must not disable unrelated requests.
+                pending_state=page.request.get(url+'/api/manual-trade').json()
+                pending_state.update(blocked_request='unresolved_ui_001',submitting=True,enabled=True,live_ready=True)
+                page.route('**/api/manual-trade',lambda route:route.fulfill(json=pending_state) if route.request.method=='GET' else route.continue_())
+                page.reload(wait_until='domcontentloaded')
+                expect(page.get_by_role('button',name='Place both trades',exact=True).first).to_be_enabled()
+                expect(page.get_by_role('switch',name='Bridge execution',exact=True)).to_be_disabled()
+                expect(page.get_by_role('button',name='Save settings',exact=True)).to_be_enabled()
                 assert not errors,errors
                 browser.close()
-            print('PASS: minimal navigation, MT5 symbol selection, independent mapping, single live-feed switch, automatic feed after Save through fake native writer, persistent configuration, add/remove, no client-position payload and mobile layout')
+            print('PASS: account mode, paired orders, hedge PnL, themes, symbol publishing, both LP edges/net costs, capability-gated automation and desktop/mobile layouts with isolated adapters')
         finally:
             proc.terminate()
             try:proc.wait(timeout=10)

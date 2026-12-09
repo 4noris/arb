@@ -21,11 +21,13 @@ namespace Bridge.Service
         {
             try
             {
-                if (args.Contains("--help")) { Console.WriteLine("Bridge.Service [--config path] [--console] [--paper | --dry-run] [--input orders.json] [--once]. Live mode is blocked pending verification. Use runtime/STOP for emergency admission stop."); return 0; }
+                if (args.Contains("--help")) { Console.WriteLine("Bridge.Service [--config path] [--console] [--paper | --dry-run] [--input orders.json] [--once]. ReplicatedLots config additionally supports --scenario filled|reject-lp2|partial-lp2|timeout-lp2|reject-close-lp2 --journal path --report path --log path. Live mode remains blocked pending verification."); return 0; }
                 var c = BridgeConfig.Load(Value(args, "--config") ?? "appsettings.json");
                 if (args.Contains("--live")) { if (!c.Live) throw new InvalidOperationException("Live requires live=true AND --live"); throw new NotSupportedException("Live blocked: see docs/OPEN_QUESTIONS.md. No orders sent."); }
                 if (args.Contains("--paper") && args.Contains("--dry-run")) throw new InvalidOperationException("Choose paper or dry-run");
+                if(Value(args,"--log")!=null) c.LogPath=Value(args,"--log");
                 Log.Logger = new LoggerConfiguration().Enrich.WithProperty("mode", args.Contains("--paper") ? "paper" : "dry-run").WriteTo.File(new CompactJsonFormatter(), c.LogPath, rollingInterval: RollingInterval.Day).CreateLogger();
+                if(c.ExecutionMode==ExecutionMode.ReplicatedLots) return ReplicationConsole.Run(c,args).GetAwaiter().GetResult();
                 if (args.Contains("--console") || Environment.UserInteractive) { using (var host = new Host(c, args)) { Console.CancelKeyPress += (s, e) => { e.Cancel = true; host.Stop(); }; host.Run().GetAwaiter().GetResult(); } }
                 else ServiceBase.Run(new WindowsHost(c, args)); return 0;
             }

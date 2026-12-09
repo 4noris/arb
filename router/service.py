@@ -22,6 +22,10 @@ STOP_FILE=ROOT/'data'/'router-service.stop'
 
 def runtime_environment():
     env=dict(os.environ)
+    # MT5's optional numerical dependencies otherwise reserve hundreds of MB
+    # for idle BLAS threads. These I/O workers do no parallel matrix algebra.
+    for name in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS','NUMEXPR_NUM_THREADS'):
+        env[name]='1'
     path=ROOT/'config'/'router-runtime.json'
     if path.exists():
         config=json.loads(path.read_text(encoding='utf-8'))

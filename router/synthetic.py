@@ -86,7 +86,9 @@ def source_time_seconds(value):
 
 
 class SyntheticBook:
-    def __init__(self,registry,clock=time.time,monotonic=time.monotonic):
+    def __init__(self,registry,clock=None,monotonic=time.perf_counter):
+        from router.precision_clock import epoch_time
+        clock=clock or epoch_time
         self.lock=threading.RLock();self.clock=clock;self.monotonic=monotonic
         self.server_clock=None
         self.sequence=0;self.configure(registry)

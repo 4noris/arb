@@ -13,6 +13,7 @@ using FxCubicApi;
 public static class Connection {
     static ApiConnector Api;
     static object[] Definitions=new object[0];
+    static object[] ArbitrageSources=new object[0];
     static readonly object SubscriptionGate=new object();
     static readonly List<string[]> Active=new List<string[]>();
     static readonly object DiagnosticGate=new object();
@@ -109,11 +110,12 @@ public static class Connection {
         var rows=data as IEnumerable; if(rows==null)return;
         foreach(var item in rows) {
             var row=item as IJsonObject; if(row==null)continue;
-            object bid,ask,time;
+            object bid,ask,time,bidSize,askSize;
             if(!row.TryGetValue("bid",out bid)||!row.TryGetValue("offer",out ask))continue;
             row.TryGetValue("time",out time);
+            row.TryGetValue("bid_size",out bidSize);row.TryGetValue("offer_size",out askSize);
             if(time is DateTime)time=NormalizedTime((DateTime)time,api.ServerTimeZone);
-            Queue(new {type="price",feed,provider=feed=="basePrices"?"HUB":Text(row,"provider"),symbol=Text(row,feed=="basePrices"?"symbol":"provider_symbol"),bid,ask,source_time=time});
+            Queue(new {type="price",feed,provider=feed=="basePrices"?"HUB":Text(row,"provider"),symbol=Text(row,feed=="basePrices"?"symbol":"provider_symbol"),bid,ask,bid_size=bidSize,offer_size=askSize,source_time=time});
         }
     }
     static void Subscribe(ApiConnector api) {
@@ -131,12 +133,22 @@ public static class Connection {
                     var providerId=api.SubscribeSymbol(SubscriptionFlags.ProviderPrices,symbol,provider);Active.Add(new[]{"provider",symbol,provider});lock(DiagnosticGate)SubscriptionRequests[providerId]=new[]{"provider",symbol,provider};
                 }
             }
+            foreach(var item in ArbitrageSources) {
+                var source=item as IJsonObject;if(source==null)continue;
+                var provider=Text(source,"provider");var symbol=Text(source,"symbol");
+                if(provider.Length==0||symbol.Length==0||!unique.Add(provider+"\0"+symbol))continue;
+                var id=api.SubscribeSymbol(SubscriptionFlags.ProviderPrices,symbol,provider);
+                Active.Add(new[]{"provider",symbol,provider});
+                lock(DiagnosticGate)SubscriptionRequests[id]=new[]{"provider",symbol,provider};
+            }
         }
     }
     static void SetDefinitions(IJsonObject command) {
         object raw;var array=command.TryGetValue("synthetics",out raw)?raw as IEnumerable:null;
         var rows=new List<object>();if(array!=null)foreach(var item in array)rows.Add(item);
-        lock(SubscriptionGate)Definitions=rows.ToArray();
+        var extra=command.TryGetValue("arbitrage_sources",out raw)?raw as IEnumerable:null;
+        var extraRows=new List<object>();if(extra!=null)foreach(var item in extra)extraRows.Add(item);
+        lock(SubscriptionGate){Definitions=rows.ToArray();ArbitrageSources=extraRows.ToArray();}
     }
     public static void Main() {
         Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);

@@ -6,8 +6,8 @@ using System.Threading.Tasks;
 namespace Bridge.Core
 {
     public enum Side { Buy, Sell }
-    public enum ParentState { Received, Validated, LegsSent, BothFilled, OneFilled, BothFailed, Done, Unwinding, Unwound, UnwindFailed }
-    public sealed class ParentOrder { public string Id { get; set; } public string Account { get; set; } public Side Side { get; set; } public decimal Lots { get; set; } public decimal QuotedSpot { get; set; } public decimal QuotedFuture { get; set; } }
+    public enum ParentState { Received, Validated, LegsSent, BothFilled, OneFilled, BothFailed, Done, Unwinding, Unwound, UnwindFailed, Closing, Closed, CloseFailed }
+    public sealed class ParentOrder { public string Id { get; set; } = Guid.NewGuid().ToString("N"); public string Account { get; set; } public Side Side { get; set; } public decimal Lots { get; set; } public decimal QuotedSpot { get; set; } public decimal QuotedFuture { get; set; } public string CloseOf { get; set; } public string Symbol { get; set; } public decimal? QuotedSynthetic { get; set; } }
     public sealed class LegOrder
     {
         public string Id { get; set; }
@@ -21,12 +21,17 @@ namespace Bridge.Core
         public decimal ExpectedPrice { get; set; }
         public decimal MaxSlippage { get; set; }
         public bool Unwind { get; set; }
+        public decimal Lots { get; set; }
+        public decimal OuncesPerLot { get; set; }
+        public decimal QuantityStep { get; set; }
+        public string CloseOfChildId { get; set; }
     }
     // All events carry cumulative executed contracts, never an incremental fill delta.
     public sealed class LegEvent { public string Id { get; set; } public decimal FilledContracts { get; set; } public decimal AveragePrice { get; set; } public bool Terminal { get; set; } public bool Rejected { get; set; } }
     public sealed class Tick { public string Provider { get; set; } public string Symbol { get; set; } public decimal Bid { get; set; } public decimal Ask { get; set; } public DateTime Time { get; set; } public bool PriceConnected { get; set; } = true; public bool TradeConnected { get; set; } = true; }
     public interface IHubClient : IDisposable
     {
+        bool IsSimulation { get; }
         bool Connected { get; }
         DateTime UtcNow { get; }
         int InPacketQueue { get; }
@@ -49,7 +54,11 @@ namespace Bridge.Core
         public DateTime Deadline { get; set; }
         public List<ChildRecord> Children { get; set; } = new List<ChildRecord>(); public decimal MatchedOunces { get; set; }
         public decimal ComposedPrice { get; set; }
-        public bool Terminal => State == ParentState.Done || State == ParentState.Unwound || State == ParentState.UnwindFailed || State == ParentState.BothFailed;
+        public decimal MatchedLots { get; set; }
+        public string ConfigHash { get; set; }
+        public bool ClientConfirmed { get; set; }
+        public bool RecoveryRequired { get; set; }
+        public bool Terminal => State == ParentState.Done || State == ParentState.Unwound || State == ParentState.UnwindFailed || State == ParentState.BothFailed || State == ParentState.Closed || State == ParentState.CloseFailed;
     }
     public sealed class ChildRecord { public LegOrder Order { get; set; } public decimal Filled { get; set; } public decimal Price { get; set; } public bool Terminal { get; set; } public bool Rejected { get; set; } }
     public interface IJournal : IDisposable { bool TryInsert(ParentRecord parent); void Save(ParentRecord parent, string reason); IReadOnlyList<ParentRecord> Load(); }

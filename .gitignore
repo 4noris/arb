@@ -34,3 +34,7 @@ bridge/evidence/
 bridge/runtime/
 *.pyc
 native/*-deployment/
+FXCAPI/
+exports/
+**/.vs/
+*.user

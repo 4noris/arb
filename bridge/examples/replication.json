@@ -1,0 +1,14 @@
+{
+  "live": false,
+  "executionMode": "ReplicatedLots",
+  "symbol": "XAUFUT",
+  "spot": {"provider":"LP1","symbol":"XAUUSD","ouncesPerLot":100,"ouncesPerContract":1,"quantityStep":1,"minimumLots":0.01,"maximumLots":100,"lotStep":0.01,"currency":"USD"},
+  "future": {"provider":"LP2","symbol":"GOLD_FUTURE_CFD","ouncesPerLot":100,"ouncesPerContract":100,"quantityStep":0.01,"minimumLots":0.01,"maximumLots":100,"lotStep":0.01,"currency":"USD"},
+  "pricing": {"offset":10000,"spotPriceScale":1,"futurePriceScale":1,"bidMarkup":0,"askMarkup":0,"tickSize":0.01,"maxQuoteSkewMs":100},
+  "buyMapping":["Buy","Sell"],"sellMapping":["Sell","Buy"],
+  "lotOunces":100,"clientMinimumLots":0.01,"clientLotStep":0.01,
+  "allowUnequalLotExposure":false,"maxOrderOunces":1000,"maxOpenOunces":10000,"maxGrossOunces":20000,"maxNetOunces":10000,
+  "maxTrackedParents":10000,"timeoutMs":1000,"unwindRetries":3,"maxSlippage":1,"maxPriceDeviation":1,
+  "maxTickAgeMs":2000,"recoveryHoldMs":0,"minSpreadFloor":0.01,"minBasis":0,"maxBasis":100,
+  "dbPath":"runtime/replication.db","logPath":"runtime/replication-.json","killFile":"runtime/REPLICATION_STOP","healthPrefix":"http://127.0.0.1:8093/"
+}

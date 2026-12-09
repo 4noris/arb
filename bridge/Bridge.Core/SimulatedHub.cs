@@ -8,6 +8,8 @@ namespace Bridge.Core
 {
     public sealed class SimulatedHub : IHubClient
     {
+        public bool IsSimulation => true;
+        public Func<IReadOnlyList<LegOrder>, Task> BeforeSend { get; set; }
         public bool Connected { get; private set; } = true; public DateTime UtcNow { get; set; } = new DateTime(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc); public int InPacketQueue => 0; public int OutPacketQueue => 0;
         public event Action<Tick> OnPrice; public event Action<LegEvent> OnOrderEvent; public event Action OnDisconnected; public event Action<bool> OnEnabled;
         public readonly List<LegOrder> Sent = new List<LegOrder>(); public readonly List<string> Alerts = new List<string>(); public readonly List<string> Controls = new List<string>();
@@ -20,7 +22,7 @@ namespace Bridge.Core
         public void SubscribePrices() { Subscriptions++; }
         public void SubscribeOrders() { Subscriptions++; }
         public void SubscribeVariable() { Subscriptions++; }
-        public Task SendLegOrders(IReadOnlyList<LegOrder> orders) { if (!Connected) throw new InvalidOperationException("Disconnected"); Sent.AddRange(orders); foreach (var l in orders) { if (Silence) continue; var e = Behavior(l); if (e == null) continue; if (!l.Unwind) { if ((decimal)random.NextDouble() < RejectRate) { e.FilledContracts = 0; e.Rejected = true; } else e.FilledContracts *= FillFraction; } if (LatencyMs > 0) _ = Delayed(e); else Emit(e); } return Task.CompletedTask; }
+        public async Task SendLegOrders(IReadOnlyList<LegOrder> orders) { if (!Connected) throw new InvalidOperationException("Disconnected"); if(BeforeSend!=null) await BeforeSend(orders); lock(Sent) Sent.AddRange(orders); foreach (var l in orders) { if (Silence) continue; var e = Behavior(l); if (e == null) continue; if (!l.Unwind) { if ((decimal)random.NextDouble() < RejectRate) { e.FilledContracts = 0; e.Rejected = true; } else e.FilledContracts *= FillFraction; } if (LatencyMs > 0) _ = Delayed(e); else Emit(e); } }
         async Task Delayed(LegEvent e) { await Task.Delay(LatencyMs); Emit(e); }
         public void Emit(LegEvent e) { lock (history) history[e.Id] = e; OnOrderEvent?.Invoke(e); }
         public void Tick(Tick t) { OnPrice?.Invoke(t); }

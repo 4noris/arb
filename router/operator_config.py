@@ -110,6 +110,7 @@ class ConfigInput(StrictModel):
 
 class ModeInput(StrictModel):
     mode: Literal["read", "trade"]
+    revision: int | None = Field(default=None,ge=0)
 
 
 def readiness(configuration, connections, market, killed):

@@ -9,15 +9,16 @@ import tempfile
 import time
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright, expect
+from router.tests.synthetic_ui_acceptance import TestDirectory
 
 ROOT=Path(__file__).resolve().parents[2]
 
 
 def run():
-    with tempfile.TemporaryDirectory(prefix="xaufut-controls-") as tmp:
+    with TestDirectory(prefix="xaufut-controls-") as tmp:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1",0));port=listener.getsockname()[1]
-        env=dict(os.environ,ROUTER_DATABASE_URL="sqlite:///"+str(Path(tmp)/"test.db"),ROUTER_CONNECTIONS_PATH=str(Path(tmp)/"empty.json"),ROUTER_LOCAL_AUTO_CONNECT="1",ROUTER_OPERATOR_TOKEN="isolated-ui-test",ROUTER_VIEWER_TOKEN="isolated-viewer")
+        env=dict(os.environ,ROUTER_DATABASE_URL="sqlite:///"+str(Path(tmp)/"test.db"),ROUTER_CONNECTIONS_PATH=str(Path(tmp)/"empty.json"),ROUTER_MANUAL_LIVE_DATABASE=str(Path(tmp)/"manual.db"),ROUTER_ARBITRAGE_DATABASE=str(Path(tmp)/"arbitrage.db"),ROUTER_LOCAL_AUTO_CONNECT="1",ROUTER_OPERATOR_TOKEN="isolated-ui-test",ROUTER_VIEWER_TOKEN="isolated-viewer")
         log=open(Path(tmp)/"server.log","w",encoding="utf8")
         proc=subprocess.Popen([sys.executable,"-m","uvicorn","router.api:app","--host","127.0.0.1","--port",str(port),"--no-access-log"],cwd=ROOT,env=env,stdout=log,stderr=log,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         url=f"http://127.0.0.1:{port}"
@@ -35,9 +36,8 @@ def run():
                 page.goto(url,wait_until="networkidle")
                 page.get_by_role("button",name="Safety",exact=True).click()
                 page.get_by_role("heading",name="Safety",exact=True).wait_for()
-                expect(page.get_by_role("button",name="Read mode",exact=True)).to_have_attribute("aria-pressed","true")
-                page.get_by_role("group",name="Operating mode",exact=True).last.get_by_role("button",name="Trade mode",exact=True).click()
-                expect(page.get_by_role("alert").filter(has_text="Trade mode remains disabled")).to_be_visible()
+                expect(page.get_by_role("group",name="Operating mode",exact=True).last.get_by_role("switch",name="Trade mode",exact=True)).to_have_attribute("aria-checked","false")
+                expect(page.get_by_role("group",name="Operating mode",exact=True).last.get_by_role("switch",name="Trade mode",exact=True)).to_be_disabled()
                 page.get_by_text("Accounts & advanced",exact=True).click()
                 login="900000000001"
                 page.get_by_role("combobox",name="MT5 account login",exact=True).fill(login)
@@ -71,14 +71,14 @@ def run():
                 expect(page.get_by_role("switch",name="Emergency stop",exact=True)).to_have_attribute("aria-checked","true")
                 page.get_by_role("switch",name="Emergency stop",exact=True).click()
                 expect(page.get_by_role("switch",name="Emergency stop",exact=True)).to_have_attribute("aria-checked","false")
-                expect(page.get_by_role("button",name="Read mode",exact=True)).to_have_attribute("aria-pressed","true")
-                page.get_by_role("group",name="Operating mode",exact=True).last.get_by_role("button",name="Read mode",exact=True).click()
+                expect(page.get_by_role("group",name="Operating mode",exact=True).last.get_by_role("switch",name="Trade mode",exact=True)).to_have_attribute("aria-checked","false")
+                page.get_by_role("switch",name="Emergency stop",exact=True).click()
                 expect(page.get_by_role("switch",name="Emergency stop",exact=True)).to_have_attribute("aria-checked","true")
                 page.set_viewport_size(dict(width=390,height=844))
                 assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth"),"Mobile overflow"
                 assert not errors,errors
                 browser.close()
-            print("PASS: isolated UI mode rejection, account/risk/symbol save, reload persistence, secret-free export, read-mode stop and mobile layout")
+            print("PASS: isolated UI disabled mode readiness, account/risk/symbol save, reload persistence, secret-free export, read-mode stop and mobile layout")
         finally:
             proc.terminate()
             try:proc.wait(timeout=10)

@@ -7,16 +7,18 @@ from pathlib import Path
 from router.market import LiveMarket
 from router.synthetic import SyntheticBook, load_registry
 from router.hub_catalog import HubCatalog
+from router.precision_clock import epoch_time
 
 ROOT=Path(__file__).resolve().parents[1]
 
 
 class BridgeLive:
-    def __init__(self,settings,clock=time.time):
+    def __init__(self,settings,clock=epoch_time):
         self.settings,self.clock=settings,clock
         self.market=LiveMarket(settings.read().get('market',{}),clock=clock)
         self.book=SyntheticBook(load_registry(settings),clock=clock)
         self.listeners=set()
+        self.price_listeners=set()
         self.catalog=HubCatalog(self)
         self.lock=threading.RLock()
         self.operation=threading.RLock()
@@ -56,6 +58,7 @@ class BridgeLive:
         with self.lock:self.status.update(values)
 
     def _close(self):
+        self.notify_prices({'type':'feed_reset'})
         self.catalog.invalidate()
         with self.lock:proc,self.proc=self.proc,None
         if proc:
@@ -98,6 +101,7 @@ class BridgeLive:
         if not executable.exists():raise ValueError('Bridge SDK connector is missing')
         self.book.configure(self.book.registry)
         self.book.reset_clock()
+        self.notify_prices({'type':'feed_reset'})
         proc=subprocess.Popen([str(executable)],cwd=executable.parent,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,text=True,encoding='utf-8',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         with self.lock:
@@ -107,16 +111,30 @@ class BridgeLive:
             self.last_ping=0
             self.status.update(status='connecting',error=None,next_retry_at=None)
         threading.Thread(target=self.read,args=(proc,),daemon=True,name='router-bridge-events').start()
-        self._send({'type':'connect',**cfg,'market':self.market.config,'synthetics':self.book.registry['definitions']})
+        self._send({'type':'connect',**cfg,'market':self.market.config,'synthetics':self.book.registry['definitions'],'arbitrage_sources':self.arbitrage_sources()})
 
     def refresh_subscriptions(self):
         self.book.configure(load_registry(self.settings))
         if self.state()['status']=='connected':
-            self._send({'type':'subscriptions','synthetics':self.book.registry['definitions']})
+            self._send({'type':'subscriptions','synthetics':self.book.registry['definitions'],'arbitrage_sources':self.arbitrage_sources()})
         self.notify_quotes()
 
     def add_listener(self,listener):
         with self.lock:self.listeners.add(listener)
+
+    def arbitrage_sources(self):
+        config=self.settings.read().get('arbitrage',{}).get('config',{})
+        if not config.get('subscribed'):return []
+        return [{'provider':config[key].get('provider',''),'symbol':config[key].get('symbol','')} for key in ('lp1','lp2')]
+
+    def add_price_listener(self,listener):
+        with self.lock:self.price_listeners.add(listener)
+
+    def notify_prices(self,event):
+        with self.lock:listeners=tuple(self.price_listeners)
+        for listener in listeners:
+            try:listener(event)
+            except Exception:self._update(consumer_error='A price consumer rejected a feed event')
 
     def remove_listener(self,listener):
         with self.lock:self.listeners.discard(listener)
@@ -193,6 +211,7 @@ class BridgeLive:
                 if event.get('type')=='price':
                     with self.lock:
                         if self.proc is not proc:return
+                    self.notify_prices(event)
                     if self.book.ingest(event):
                         self.notify_quotes()
                     continue

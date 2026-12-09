@@ -77,7 +77,9 @@ class MT5Bridge:
                 native_error=MT5Manager.LastError()
                 records=response if isinstance(response,(list,tuple)) else [response]
                 quote=next((row for row in records if hasattr(row,'bid') and hasattr(row,'ask')),None)
-                available=quote is not None and quote.bid>0 and quote.ask>0
+                bid=Decimal(str(quote.bid)) if quote is not None else None
+                ask=Decimal(str(quote.ask)) if quote is not None else None
+                available=bid is not None and ask is not None and bid.is_finite() and ask.is_finite() and 0<bid<=ask
                 job['result']=dict(symbol=job['symbol'],available=available,
                                    bid=str(quote.bid) if quote is not None else None,
                                    ask=str(quote.ask) if quote is not None else None,

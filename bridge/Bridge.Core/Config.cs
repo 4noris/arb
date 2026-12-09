@@ -7,10 +7,29 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 namespace Bridge.Core
 {
-    public sealed class LpConfig { public string Provider { get; set; } public string Symbol { get; set; } public decimal OuncesPerContract { get; set; } = 1; public decimal QuantityStep { get; set; } = 1; }
+    public sealed class LpConfig { public string Provider { get; set; } public string Symbol { get; set; } public decimal OuncesPerContract { get; set; } = 1; public decimal QuantityStep { get; set; } = 1; public decimal OuncesPerLot { get; set; } = 100; public decimal MinimumLots { get; set; } = 0.01m; public decimal MaximumLots { get; set; } = 100; public decimal LotStep { get; set; } = 0.01m; public string Currency { get; set; } = "USD"; }
+    public enum ExecutionMode { EqualExposure, ReplicatedLots }
+    public sealed class ReplicatedPricingConfig
+    {
+        public decimal Offset { get; set; } = 10000;
+        public decimal SpotPriceScale { get; set; } = 1;
+        public decimal FuturePriceScale { get; set; } = 1;
+        public decimal BidMarkup { get; set; }
+        public decimal AskMarkup { get; set; }
+        public decimal TickSize { get; set; } = 0.01m;
+        public int MaxQuoteSkewMs { get; set; } = 100;
+    }
     public sealed class BridgeConfig
     {
         public bool Live { get; set; }
+        public ExecutionMode ExecutionMode { get; set; } = ExecutionMode.EqualExposure;
+        public ReplicatedPricingConfig Pricing { get; set; } = new ReplicatedPricingConfig();
+        public decimal ClientMinimumLots { get; set; } = 0.01m;
+        public decimal ClientLotStep { get; set; } = 0.01m;
+        public bool AllowUnequalLotExposure { get; set; }
+        public decimal MaxGrossOunces { get; set; } = 20000;
+        public decimal MaxNetOunces { get; set; } = 10000;
+        public int MaxTrackedParents { get; set; } = 10000;
         public string Symbol { get; set; } = "XAUFUT";
         public string Host { get; set; } = ""; public int Port { get; set; }
         public string UsernameEnvironment { get; set; } = "FXC_USERNAME"; public string PasswordEnvironment { get; set; } = "FXC_PASSWORD";
@@ -29,7 +48,9 @@ namespace Bridge.Core
         public string Trigger { get; set; } = "OrderStream";
         public void Validate()
         {
-            if (Symbol != "XAUFUT") throw new InvalidOperationException("Only XAUFUT is supported");
+            if (!Enum.IsDefined(typeof(ExecutionMode), ExecutionMode)) throw new InvalidOperationException("Unknown execution mode");
+            if (ExecutionMode == ExecutionMode.EqualExposure && Symbol != "XAUFUT") throw new InvalidOperationException("Only XAUFUT is supported in legacy mode");
+            if (string.IsNullOrWhiteSpace(Symbol) || Symbol.Length>100 || Symbol.IndexOfAny(new[]{'\r','\n','\0'})>=0) throw new InvalidOperationException("Invalid synthetic name");
             if (Spot == null || Future == null || string.IsNullOrWhiteSpace(Spot.Provider) || string.IsNullOrWhiteSpace(Future.Provider) || string.IsNullOrWhiteSpace(Spot.Symbol) || string.IsNullOrWhiteSpace(Future.Symbol) || Spot.Provider == Future.Provider) throw new InvalidOperationException("Two explicit distinct LPs and symbols required");
             if (Spot.OuncesPerContract <= 0 || Future.OuncesPerContract <= 0 || Spot.QuantityStep <= 0 || Future.QuantityStep <= 0 || LotOunces <= 0 || MaxOrderOunces <= 0 || MaxOpenOunces < MaxOrderOunces || MaxOrdersPerMinute <= 0) throw new InvalidOperationException("Invalid sizing/risk settings");
             if (BuyMapping == null || SellMapping == null || BuyMapping.Length != 2 || SellMapping.Length != 2 || BuyMapping[0] == BuyMapping[1] || SellMapping[0] == SellMapping[1]) throw new InvalidOperationException("Each mapping requires two opposing sides");
@@ -41,6 +62,16 @@ namespace Bridge.Core
             if (Trigger != "OrderStream" && Trigger != "RuleCheck") throw new InvalidOperationException("Unknown trigger");
             if (string.IsNullOrWhiteSpace(DbPath) || string.IsNullOrWhiteSpace(LogPath) || string.IsNullOrWhiteSpace(KillFile) || !HealthPrefix.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) || !HealthPrefix.EndsWith("/")) throw new InvalidOperationException("Paths and loopback health prefix required");
             foreach (var a in AccountMaxOunces) if (a.Value <= 0) throw new InvalidOperationException("Account limits must be positive");
+            if (ExecutionMode == ExecutionMode.ReplicatedLots)
+            {
+                if (Live) throw new NotSupportedException("Replicated live execution remains blocked pending verified FxCubic ownership and completion");
+                if (BuyMapping[0]!=Side.Buy || BuyMapping[1]!=Side.Sell || SellMapping[0]!=Side.Sell || SellMapping[1]!=Side.Buy) throw new InvalidOperationException("Replication requires BUY => spot BUY/future SELL and the inverse SELL mapping");
+                foreach (var lp in new[]{Spot,Future}) if (lp.OuncesPerLot<=0 || lp.MinimumLots<=0 || lp.MaximumLots<lp.MinimumLots || lp.LotStep<=0 || lp.MinimumLots%lp.LotStep!=0) throw new InvalidOperationException("Invalid LP lot/contract specification");
+                if (Spot.Currency!=Future.Currency || string.IsNullOrWhiteSpace(Spot.Currency)) throw new InvalidOperationException("Different currencies require a verified FX adapter");
+                if (!AllowUnequalLotExposure && Spot.OuncesPerLot!=Future.OuncesPerLot) throw new InvalidOperationException("Equal lots have unequal physical exposure; explicit risk opt-in required");
+                if (ClientMinimumLots<=0 || ClientLotStep<=0 || ClientMinimumLots%ClientLotStep!=0 || MaxGrossOunces<=0 || MaxNetOunces<=0 || MaxTrackedParents<1) throw new InvalidOperationException("Invalid replicated client/risk limits");
+                if (Pricing==null || Pricing.Offset<0 || Pricing.SpotPriceScale<=0 || Pricing.FuturePriceScale<=0 || Pricing.TickSize<=0 || Pricing.BidMarkup<0 || Pricing.AskMarkup<0 || Pricing.MaxQuoteSkewMs<0) throw new InvalidOperationException("Invalid replicated pricing");
+            }
         }
         public static BridgeConfig Load(string path) { var c = JsonConvert.DeserializeObject<BridgeConfig>(File.ReadAllText(path), new StringEnumConverter()); if (c == null) throw new InvalidOperationException("Empty configuration"); c.Validate(); return c; }
     }
