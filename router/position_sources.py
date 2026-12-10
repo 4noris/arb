@@ -22,7 +22,7 @@ class PositionSources:
             previous=db.execute('SELECT order_id,deal_id,account,symbol,side,server FROM position_sources WHERE client_id=?',(identity,)).fetchone()
             current=(ack['order_id'],ack['deal_id'],leg['account'],leg['symbol'],leg['side'],result.get('context',{}).get('server'))
             if previous and tuple(previous)!=current:db.execute('DELETE FROM position_source_proofs WHERE client_id=?',(identity,))
-            db.execute('INSERT OR REPLACE INTO position_sources VALUES(?,?,?,?,?,?,?,?,?,?)',(identity,result['request_id'],leg['account'],leg['symbol'],leg['side'],comment,ack['order_id'],ack['deal_id'],ack['filled_lots'],result.get('context',{}).get('server')))
+            db.execute('INSERT OR REPLACE INTO position_sources VALUES(?,?,?,?,?,?,?,?,?,?)',(identity,result.get('settings',{}).get('parent_id',result['request_id']),leg['account'],leg['symbol'],leg['side'],comment,ack['order_id'],ack['deal_id'],ack['filled_lots'],result.get('context',{}).get('server')))
     def sync(self,limit=500):
         with self.dispatcher._db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -51,7 +51,7 @@ class PositionSources:
         groups={}
         for source in candidates:
             if not source.get('ticket') or source['ticket']!=source['observed_ticket']:continue
-            groups.setdefault(source['pair_id'],[]).append({key:source[key] for key in ('account','symbol','comment','ticket')})
+            groups.setdefault(source['pair_id'],[]).append({**{key:source[key] for key in ('account','symbol','comment','ticket')},'recovery':source['client_id'].startswith('re-')})
         # Each absent counterpart is retained as a nonmatching identity placeholder
         # so a remaining original leg remains selectable without inventing a leg.
-        return [dict(id=identity,legs=legs if len(legs)==2 else legs+[dict(account='',symbol='',comment='',ticket='')]) for identity,legs in groups.items() if 1<=len(legs)<=2]
+        return [dict(id=identity,expanded=any(leg['recovery'] for leg in legs),legs=legs if len(legs)>=2 else legs+[dict(account='',symbol='',comment='',ticket='')]) for identity,legs in groups.items()]

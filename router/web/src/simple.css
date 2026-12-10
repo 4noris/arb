@@ -48,3 +48,51 @@ section[aria-label="Running positions"] td,section[aria-label="Running positions
 /* Hide scrollbar tracks without changing scrollable overflow behavior. */
 html,body,*{scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none;width:0;height:0}
 .execution-toasts{position:fixed;right:20px;bottom:20px;z-index:1000;display:grid;gap:8px;max-width:calc(100vw - 40px);pointer-events:none}.execution-toast{display:flex;align-items:center;gap:24px;padding:12px 16px;background:var(--input);color:var(--text);border:1px solid var(--border-strong);border-radius:8px;box-shadow:0 4px 18px #0002;pointer-events:auto;font-size:.875rem}.execution-toast button{border:0;background:transparent;padding:0 4px;font-size:1.2rem}.execution-log{margin-top:16px;font-size:.8125rem;color:var(--muted)}.execution-log-rows{max-height:260px;overflow:auto;overflow-wrap:anywhere}.execution-log-rows>div{padding:8px 0;border-bottom:1px solid var(--border)}[aria-label="Execution warnings"]{font-size:.8125rem;overflow-wrap:anywhere}[aria-label="Execution warnings"]>div{padding:8px 0}
+
+/* Live workspace first; configuration stays compact and independently foldable. */
+section[aria-label="Running positions"]>.table-wrap{max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:6px;overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none}
+section[aria-label="Running positions"]>.table-wrap::-webkit-scrollbar{display:none;width:0;height:0}
+section[aria-label="Running positions"]>.table-wrap thead th{position:sticky;top:0;z-index:2;background:var(--surface)}
+section[aria-label="Running positions"]>.table-wrap tfoot th,section[aria-label="Running positions"]>.table-wrap tfoot td{position:sticky;bottom:0;z-index:1;background:var(--surface)}
+.dual-trade-panel{padding:20px}
+.dual-trade-panel>.panel-heading{margin-bottom:16px}
+.dual-trade-panel>.hedge-monitor{margin-top:0;padding-top:0;border-top:0}
+.dual-trade-panel .pnl-status{padding:0 0 12px}
+.dual-trade-panel .pnl-account-grid,.dual-trade-panel .pnl-totals{gap:12px}
+.dual-trade-panel .pnl-account{padding:16px;background:var(--surface)}
+.dual-trade-panel .pnl-account-title{gap:8px;font-size:.8125rem}
+.dual-trade-panel .live-quote-chart{margin:12px 0;border-color:transparent;padding:8px 0 0}
+.dual-trade-panel .pnl-value{font-size:1.8rem;margin-top:10px}
+.dual-trade-panel .pnl-breakdown{margin-top:12px;gap:8px 16px}
+.dual-trade-panel .pnl-totals article{padding:14px 16px;border-color:var(--border)}
+.dual-trade-panel .pnl-totals strong{font-size:1.4rem}
+.dual-trade-panel .quote-comparison{margin-top:16px;padding:16px}
+.dual-trade-panel .comparison-metrics{gap:14px 20px}
+.dual-trade-panel .comparison-trade-actions{margin:16px 0 0}
+.trade-configuration{margin:22px 0 0;border-top:1px solid var(--border)}
+.trade-configuration>summary{padding:16px 0;font-weight:600;color:var(--text)}
+.trade-configuration-caption{margin-left:12px;font-size:.8125rem;font-weight:400;color:var(--muted)}
+.trade-configuration .dual-trade-actions{margin:0 0 16px;gap:12px}
+.trade-configuration .dual-trade-grid{gap:12px}
+.trade-configuration .dual-trade-grid fieldset{padding:14px;gap:10px 14px;margin-bottom:0}
+.trade-configuration .dual-trade-grid .search-select{margin:0}
+.trade-configuration input,.trade-configuration select{min-height:36px;padding:8px 10px;margin-top:6px}
+.trade-configuration select{padding-right:32px}
+.trade-configuration .account-spec{font-size:.75rem;margin:4px 0 0;grid-column:1/-1;line-height:1.5}
+.trade-configuration .trade-submit-row{margin:14px 0 0;gap:10px}
+.trade-configuration .trade-submit-row .pair-count input{margin:0}
+.dual-trade-panel section[aria-label="Running positions"] h3{margin-top:18px}
+.dual-trade-panel section[aria-label="Running positions"] th{padding:10px 8px;font-size:.72rem}
+.dual-trade-panel section[aria-label="Running positions"] td{padding:10px 8px;font-size:.8rem}
+@media(max-width:650px){
+  .dual-trade-panel{padding:14px}
+  .app-header .header-actions{gap:10px}
+  .app-header .header-actions .mode-control{width:auto}
+  .app-header .connection-status{gap:5px;font-size:.75rem}
+  .app-header .header-actions .theme-icon{width:32px;height:32px;padding:5px}
+  .app-header .header-actions>form{margin-left:auto}
+  .trade-configuration-caption{display:block;margin:5px 0 0 16px}
+  .dual-trade-panel .pnl-account{padding:14px}
+  .dual-trade-panel .comparison-metrics{gap:14px}
+  .trade-configuration .dual-trade-grid fieldset{padding:12px;gap:10px}
+}

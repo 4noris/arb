@@ -31,6 +31,23 @@ def run():
                     running=page.get_by_role('region',name='Running positions',exact=True);comparison=page.get_by_role('region',name='Live price comparison',exact=True)
                     def close(number):return running.get_by_role('button',name=f'Close pair concurrent_trade_{number:03d}',exact=True)
                     expect(close(5)).to_be_enabled(timeout=10000)
+                    prices=page.get_by_role('heading',name='Prices & PnL',exact=True)
+                    assert prices.evaluate("node=>Boolean(node.compareDocumentPosition(document.querySelector('.trade-configuration')) & Node.DOCUMENT_POSITION_FOLLOWING)"),'Live dashboard must precede trade setup'
+                    setup=page.locator('details.trade-configuration')
+                    setup.locator('summary').click()
+                    assert setup.get_attribute('open') is None
+                    page.evaluate('window.scrollTo(0,0)')
+                    reports=ROOT/'data/test-reports';reports.mkdir(parents=True,exist_ok=True)
+                    if page.locator('html').get_attribute('data-theme')!='dark':page.get_by_role('button',name='Switch to dark theme').click()
+                    page.screenshot(path=str(reports/'minimal-dashboard-dark.png'))
+                    page.get_by_role('button',name='Switch to light theme').click()
+                    page.screenshot(path=str(reports/'minimal-dashboard-light.png'))
+                    page.set_viewport_size({'width':390,'height':844})
+                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),'Mobile layout overflow'
+                    page.screenshot(path=str(reports/'minimal-dashboard-mobile.png'))
+                    page.set_viewport_size({'width':1500,'height':1000})
+                    page.get_by_role('button',name='Switch to dark theme').click()
+                    setup.locator('summary').click()
                     running.get_by_role('checkbox',name='Select trade 5',exact=True).check()
                     dropped=[]
                     def gateway_failure_after_accept(route):

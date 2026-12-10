@@ -9,7 +9,7 @@ import {useFrameState,useStreamFreshness} from './stream-state';
 import {observeQuoteRange,tradingDate} from './quote-comparison-math';
 import type {ObservedRange} from './quote-comparison-math';
 
-export type PositionGroup={id:string;legs:{account:string;symbol:string;comment:string;ticket?:string}[]};
+export type PositionGroup={id:string;expanded?:boolean;legs:{account:string;symbol:string;comment:string;ticket?:string}[]};
 export type ClosePosition={leg_id?:string;account?:string;symbol?:string;ticket:string;side:'buy'|'sell';lots:string;entry_price?:string|null;mark_price?:string|null;profit?:string;swap?:string;net?:string;comment?:string};
 type AccountPnl={account:string;symbol:string;currency:string;currency_digits:number;positions:number;position_details?:ClosePosition[];buy_lots:string;sell_lots:string;profit:string;swap:string;net:string;quote?:{held?:boolean;status:string;bid?:string;ask?:string;source_age_ms?:number;clock_uncertainty_ms?:number;spread?:string}};
 type PnlSnapshot={position_read_started_at?:number;quote_status?:string;quote_age_ms?:number|null;quote_sequence?:number;quote_read_ms?:number;quote_interval_ms?:number|null;status:string;revision:number|null;reason?:string;accounts:AccountPnl[];currency?:string|null;combined_net?:string|null;difference?:string|null;comparison_reason?:string|null;sequence:number;age_ms:number|null;target_interval_ms:number;fetch_ms?:number;sample_interval_ms?:number|null};
@@ -166,10 +166,10 @@ const RunningPositions=memo(function RunningPositions({accounts,stale,groups,onC
   const total=pnlMath(rows.map(row=>row.position.net));
   const difference=accounts.length===2?pnlMath(accounts.map(account=>pnlMath((account.position_details??[]).map(position=>position.net))),true):undefined;
   return <section aria-label="Running positions"><div className="panel-heading"><h3>Running positions</h3>{stale&&<span className="pnl-stale">Delayed</span>}</div><div className="table-wrap"><table><thead><tr>{['Trade','Leg ID','Account','Symbol','Ticket','Side','Lots','Entry','Price','Floating PnL','Swap','Net PnL','Pair PnL','Difference',''].map((label,index)=><th key={index}>{label}</th>)}</tr></thead><tbody>{blocks.flatMap(block=>{
-    const pair=block.rows.length===2,compatible=pair&&block.rows[0].account.currency===block.rows[1].account.currency;
+    const pair=new Set(block.rows.map(row=>row.account.account)).size===2,compatible=pair&&block.rows.every(row=>row.account.currency===block.rows[0].account.currency);
     const currency=block.rows[0].account.currency,digits=block.rows[0].account.currency_digits;
     const combined=compatible?pnlMath(block.rows.map(row=>row.position.net)):undefined;
-    const difference=compatible?pnlMath(block.rows.map(row=>row.position.net),true):undefined;
+    const difference=compatible?pnlMath(accounts.map(account=>pnlMath(block.rows.filter(row=>row.account.account===account.account).map(row=>row.position.net))),true):undefined;
     const refreshing=block.rows.some(row=>refreshingTickets?.includes(row.position.ticket));
     const locked=block.rows.some(row=>!!positionLocks[positionKey(row.account.account,row.position.ticket)]);
     const original=groups.find(group=>group.id===block.id);

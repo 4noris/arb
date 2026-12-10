@@ -29,6 +29,8 @@ from router.dual_trade import DualTradeDispatcher, TradePair, TradeLeg,TradeBatc
 from router.mt5_trading import MT5TradeTransport
 from router.execution_metadata import ExecutionMetadata
 from router.pair_recovery import PairRecovery
+from router.recovery_policy import RecoveryPolicy
+from router.residual_close_recovery import ResidualCloseRecovery
 from router.close_reconciliation import CloseReconciler
 from router.position_sources import PositionSources
 from router.resource_usage import ResourceMonitor
@@ -61,6 +63,7 @@ class ManualTradeSettings(BaseModel):
     revision: int = Field(ge=0)
     legs: tuple[TradeLeg, TradeLeg]
     execution_mode: Literal['normal','bridge'] = 'normal'
+    recovery_policy: RecoveryPolicy | None = None
 
 
 def disarm_manual_trade():
@@ -84,6 +87,7 @@ def manual_trade_state():
         valid=[leg.connection for leg in preset.legs]==['mt5-1','mt5-2']
     except ValueError:pass
     return {'revision':stored.get('revision',0),'legs':stored.get('legs',[]),
+            'recovery_policy':stored.get('recovery_policy',RecoveryPolicy().model_dump(mode='json')),
             'submitting':bool(manual_trade_tasks),'execution_mode':execution_mode,'bridge_available':False,'route_ready':route_ready,
             'live_ready':route_ready and connected and enabled and valid,'enabled':enabled and valid and route_ready,'connections':connections,'blocked_request':blocked,
             'can_enable':route_ready and connected and valid,'preset_valid':valid,
@@ -141,11 +145,13 @@ recovery_reader=MT5TradeTransport(settings,'recovery-readonly',read_only=True)
 def track_recovery_task(task):
     manual_trade_tasks.add(task);task.add_done_callback(manual_trade_tasks.discard)
 
-pair_recovery=PairRecovery(execution_queue,trading_connections,recovery_allowed,recovery_connection_key,inspector=recovery_reader,on_task=track_recovery_task)
+pair_recovery=PairRecovery(execution_queue,trading_connections,recovery_allowed,recovery_connection_key,inspector=recovery_reader,on_task=track_recovery_task,
+    policy=lambda:RecoveryPolicy.model_validate(settings.read().get('manual_trade',{}).get('recovery_policy',{})))
 execution_queue.recovery=pair_recovery
 close_reconciler=CloseReconciler(lambda:current_execution_queue(),recovery_reader,
     enabled=lambda:all(isinstance(adapter,MT5TradeTransport) for adapter in trading_connections.values()) and bool(settings.read().get('mt5')),
-    server=lambda:settings.credentials('mt5').get('server'))
+    server=lambda:settings.credentials('mt5').get('server'),
+    recover_residual=ResidualCloseRecovery(lambda:current_execution_queue(),recovery_allowed).retry)
 resource_monitor=ResourceMonitor()
 def current_execution_queue():
     global execution_queue
@@ -352,6 +358,7 @@ async def save_manual_trade(item:ManualTradeSettings,actor=Depends(operator)):
             disarm_manual_trade()
             settings.save('manual_trade',{'revision':item.revision+1,
                                          'execution_mode':item.execution_mode,
+                                         'recovery_policy':item.recovery_policy.model_dump(mode='json') if item.recovery_policy else settings.read().get('manual_trade',{}).get('recovery_policy',RecoveryPolicy().model_dump(mode='json')),
                                          'legs':[leg.model_dump(mode='json') for leg in item.legs]})
     return manual_trade_state()
 

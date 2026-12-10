@@ -9,6 +9,8 @@ import json
 import sqlite3
 import time
 import uuid
+from contextvars import ContextVar
+from contextlib import contextmanager
 from contextlib import asynccontextmanager,contextmanager
 from decimal import Decimal
 from typing import Literal, Protocol
@@ -63,6 +65,18 @@ class SingleClose(BaseModel):
     @model_validator(mode='after')
     def closing_only(self):
         if not self.legs[0].position_id:raise ValueError('A position ticket is required')
+        return self
+
+
+class RecoveryEntry(BaseModel):
+    """Internal recovery request, never accepted by the public execution API."""
+    model_config=ConfigDict(extra='forbid',frozen=True)
+    request_id:str=Field(pattern=r'^[A-Za-z0-9_-]{8,80}$')
+    parent_id:str=Field(pattern=r'^[A-Za-z0-9_-]{8,80}$')
+    legs:tuple[TradeLeg]
+    @model_validator(mode='after')
+    def entry_only(self):
+        if self.legs[0].position_id or self.legs[0].order_type!='market':raise ValueError('Recovery entries require market opening legs')
         return self
 
 class CloseBatch(BaseModel):
@@ -132,11 +146,21 @@ class ExecutionGate:
     """Exclusive preparation/sends; concurrent confirmation RPCs on owner threads."""
     def __init__(self):
         self.condition=asyncio.Condition();self.writer=False;self.readers=0
+        self.priority=ContextVar('execution_priority',default=1);self.waiters=[];self.sequence=0
+    @contextmanager
+    def recovery_priority(self):
+        token=self.priority.set(0)
+        try:yield
+        finally:self.priority.reset(token)
     def locked(self):return self.writer or self.readers>0
     async def __aenter__(self):
         async with self.condition:
-            await self.condition.wait_for(lambda:not self.writer and self.readers==0)
-            self.writer=True
+            self.sequence+=1;ticket=(self.priority.get(),self.sequence);self.waiters.append(ticket)
+            try:
+                await self.condition.wait_for(lambda:not self.writer and self.readers==0 and ticket==min(self.waiters))
+                self.writer=True
+            finally:
+                self.waiters.remove(ticket);self.condition.notify_all()
         return self
     async def __aexit__(self,*exc):
         async with self.condition:
@@ -293,7 +317,7 @@ class DualTradeDispatcher:
                     # Only absent intent proves this round never sent an order.
                     outcome=await asyncio.to_thread(self.result,identity);persisted=outcome is not None
                     if outcome is None:
-                        outcome={'request_id':identity,'operation':'close','status':'rejected','reason':str(error),
+                        outcome={'request_id':identity,'operation':'close','status':'rejected','reason':str(error),'created_at':epoch_time(),
                                  'settings':{'request_id':identity,'legs':[leg.model_dump(mode='json') for leg in legs]},
                                  'legs':[{'client_order_id':identity+'-'+str(i+1),'status':'rejected','sent':False,
                                           'filled_lots':'0','message':'Not sent: '+str(error)} for i,_ in enumerate(legs)]}
@@ -382,7 +406,17 @@ class DualTradeDispatcher:
             db.execute('UPDATE manual_pairs SET result=?,unresolved=? WHERE id=?',(json.dumps(result),int(unresolved),result['request_id']))
             if getattr(self,'source_index',None):self.source_index.update(db,result)
 
-    async def execute(self, pair: TradePair):
+    async def execute_recovery_entry(self,entry:RecoveryEntry):
+        original=await asyncio.to_thread(self.result,entry.parent_id)
+        if not original or original.get('operation')!='open':raise ValueError('Recovery parent opening intent is missing')
+        if self.context and original.get('context',{}).get('server')!=self.context().get('server'):
+            raise ValueError('Recovery parent broker differs from current execution broker')
+        parent=TradePair.model_validate(original['settings']);leg=entry.legs[0]
+        matching=[saved for saved in parent.legs if saved.model_dump(exclude={'lots'})==leg.model_dump(exclude={'lots'})]
+        if len(matching)!=1 or leg.lots>matching[0].lots:raise ValueError('Recovery leg differs from original routing or volume limit')
+        return await self.execute(entry,admission=parent)
+
+    async def execute(self, pair: TradePair, *, admission=None):
         received=time.perf_counter_ns()
         payload = pair.model_dump_json()
         digest = hashlib.sha256(payload.encode()).hexdigest()
@@ -395,7 +429,8 @@ class DualTradeDispatcher:
             if any(adapter is None for adapter in adapters):
                 raise ValueError('Trading transport is not configured for both accounts')
             if self.admit:
-                await asyncio.to_thread(self.admit,pair)
+                await asyncio.to_thread(self.admit,admission or pair)
+            if isinstance(pair,RecoveryEntry):await self.recovery_guard(pair)
             # Complete both preflights before either order is allowed onto the wire.
             preparation_started=time.perf_counter_ns()
             checks = await asyncio.gather(*(asyncio.wait_for(adapter.prepare(leg), self.timeout)
@@ -428,10 +463,11 @@ class DualTradeDispatcher:
             old=await asyncio.to_thread(self._write_intent,pair.request_id,digest,result)
             if old:return old
             result['journal_ms']=(time.perf_counter_ns()-journal_started)/1e6
-            if self.admit or self.context:
+            if self.admit or self.context or isinstance(pair,RecoveryEntry):
                 try:
+                    if isinstance(pair,RecoveryEntry):await self.recovery_guard(pair)
                     if self.context and self.context()!=admission_context:raise ValueError('Execution control generation or connection changed')
-                    if self.admit:await asyncio.to_thread(self.admit,pair)
+                    if self.admit:await asyncio.to_thread(self.admit,admission or pair)
                 except Exception as error:
                     result.update(status='rejected',reason='Trading controls changed after durable intent; neither order was sent. '+str(error),completed_at=epoch_time())
                     for row in result['legs']:row.update(status='rejected',sent=False,filled_lots='0',message=result['reason'])
@@ -479,7 +515,7 @@ class DualTradeDispatcher:
         result['timing_scope'] = 'Local adapter invocation and acknowledgement; not broker fill timing'
         result['total_ms']=(time.perf_counter_ns()-received)/1e6
         result['completed_at']=epoch_time()
-        if result['status']=='filled' and result['operation']=='open':
+        if result['status']=='filled' and result['operation']=='open' and len(pair.legs)==2:
             from router.hedge_math import entry_math
             try:result['hedge_math']=entry_math(pair.legs,result['legs'],checks)
             except (ValueError,TypeError,ArithmeticError):result['hedge_math']=None

@@ -14,6 +14,16 @@ class PositionSourceTests(unittest.TestCase):
  def store(self,result):
   with self.dispatcher._db() as db:db.execute('INSERT INTO manual_pairs VALUES (?,?,?,0)',(result['request_id'],'digest',json.dumps(result)))
  def accounts(self):return [dict(account='100',symbol='GOLD',position_details=[dict(ticket='999',comment=broker_comment('original_open_001-1'),side='buy')])]
+ def test_recovery_child_is_indexed_under_original_parent(self):
+  child=self.result('re-child_001');child['settings']['parent_id']='original_open_001'
+  self.store(child);index=PositionSources(self.dispatcher);index.sync()
+  with self.dispatcher._db() as db:
+   self.assertEqual(db.execute('SELECT pair_id FROM position_sources').fetchone()[0],'original_open_001')
+ def test_split_recovery_positions_keep_one_parent_group(self):
+  sources=[dict(client_id=identity,pair_id='parent',account=account,symbol='GOLD',side='buy',comment=identity,ticket=ticket,observed_ticket=ticket) for identity,account,ticket in [('parent-1','100','1'),('re-child-1','100','2'),('parent-2','200','3')]]
+  groups=PositionSources.groups(sources)
+  self.assertEqual(len(groups),1);self.assertTrue(groups[0]['expanded'])
+  self.assertEqual(len(groups[0]['legs']),3)
  def test_opening_older_than_display_history_retains_exact_deal_attribution(self):
   self.store(self.result())
   for i in range(150):self.store(dict(request_id=f'later_close_{i:03d}',operation='close',legs=[],status='filled'))

@@ -50,6 +50,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             if self.queue.tasks:await asyncio.gather(*list(self.queue.tasks.values()))
             state=self.recovery._load(self.payload['request_id'])
             if not state or state['status'] in ('recovered','balanced','attention'):return state
+            state['next_check_at']=0  # Drive the persisted scheduler deterministically, without wall-clock sleeps.
             self.recovery._schedule(state)
         if self.recovery.active:await asyncio.gather(*list(self.recovery.active.values()))
         return self.recovery._load(self.payload['request_id'])

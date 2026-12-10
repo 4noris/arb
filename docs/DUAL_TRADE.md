@@ -206,6 +206,49 @@ Resolved execution-log entries show Exposure resolved with the original result a
 The read-only recovery session does not run the trading heartbeat. Its recovery order-history lookup previously fell back to host time when no calibrated clock existed, even though ordinary reconciliation fetched the MT5 server time. A recent broker-clock-stamped order could therefore be missed and remain reconciling. Both paths now share one history-window calculation that includes host and broker clock domains, refreshing missing/expired clock information with a read-only TimeServerRequest. All exact account, order, comment, side, volume and position ownership checks remain required. Tests cover missing and expired clocks with a two-hour broker offset. A read-only probe of request 411265a1 changed from known=false to both terminal outcomes with no remaining attributable exposure after the fix. This fixes the recovery wait; it does not change or explain the original 10013 server rejection.
 
 
+### Burst execution and bounded hedge recovery (2026-12-10)
+
+Both legs still prepare/validate concurrently and invoke their dedicated MT5 owner threads concurrently. The shared preparation/send gate remains necessary to protect prepared SDK slots and account ownership. Confirmations run outside that exclusive send phase. Recovery work now takes priority over waiting normal submissions, without interrupting an already-entered send phase. An event wakes the bounded worker pool immediately when a slot becomes free; confirmed recovery transitions do not wait for the polling interval. Unknown outcomes and unavailable connections retain a bounded read-check cadence, never a blind send loop.
+
+New admissions snapshot `recovery_policy` and the encrypted-settings connection fingerprint into the durable request. Recovery survives restart with deterministic child IDs, preserved parent/leg mappings and the original policy. Batch openings enroll each incomplete child independently. Unknown recovery-entry replies are reconciled against their original order/deal history. A finalized preflight failure with no pre-send journal intent is distinguished from a possibly-sent operation. Stale or missing proof never permits a duplicate retry.
+
+`ManualTradeSettings.recovery_policy` accepts:
+
+```json
+{
+  "mode": "flatten",
+  "max_attempts": 3,
+  "max_age_seconds": 30,
+  "max_recovery_lots": "1",
+  "workers": 4
+}
+```
+
+Supply this object alongside the existing revision, two legs and execution mode in the authenticated `POST /api/manual-trade` settings request. GET `/api/manual-trade` returns it. Saving settings disarms trading as before. Omitting this field preserves an existing policy. Limits are validated: 1–10 attempts per leg/close, up to 300 seconds, positive finite lot limit and 1–16 workers. The saved policy is not retroactively applied to older requests; old recovery records retain the prior one-attempt close policy.
+
+The default `flatten` mode preserves the previous compensation strategy. Confirmed terminal partial/rejected recovery closes can retry only the exact fresh residual tickets and current volume, after authoritative history proof and reservation reconciliation. An uncertain close is never resent and a successful close is never reopened. Permanent configuration/permission/volume errors require review. Missing broker error classifications fail closed.
+
+Newly enrolled direct Close pair/Close all requests also support bounded residual retries. The close observer wakes on execution events, obtains terminal history and fresh exact-ticket exposure, then journals a deterministic retry child before admission. A durable child registry prevents recursive retry trees and prevents this mechanism from competing with opening-pair compensation. Each retry is subject to current trade/stop controls, original ticket ownership, original maximum volume, the policy lot/age/attempt limits and the normal position reservation checks. Historical requests without an admitted policy remain read-only observations.
+
+The opt-in `complete` mode repairs a failed market-entry leg up to its original target, using Decimal missing volume (`original target - cumulative authoritative fills`). Both original orders must be terminal first. Each repair has a unique persisted child ID; its original account, symbol, side, deviation and lot cap are validated again before dispatch. Transient terminal rejection codes eligible for entry retry are 10004, 10006, 10020, 10021 and 10024; a proved pre-send refusal is also eligible. Native preflight still enforces current permissions, quotes, prices, contract/volume limits and stops.
+
+Completion requires attributable open source positions to match cumulative historical fills. An external/user close or changed volume never causes a leg to reopen. Source positions are reserved against concurrent dashboard closes while repair is in flight. Exhausted/permanent completion failures fall back to the existing flatten strategy within its limits; otherwise remaining exposure is reported for attention. A parent-only empty-exposure check cannot clear an incident that has recovery children. Historical original outcomes remain unchanged; recovery status and child history explain completion separately.
+
+Verified recovery-position attribution uses the original parent ID. Split fills can contribute several exact tickets to one displayed trade; selection and close actions include all verified mapped tickets. Group PnL differences aggregate each account's positions before subtracting, preserving the existing formulas. Unverified/ambiguous tickets remain visible without guessed ownership.
+
+Only configured original exposure ratios are restored. Gold spot/futures basis, contract differences, currency conversion and economic equivalence still require verified specifications; matching lots alone is not proof of a risk-free hedge. The unverified live FxCubic/LP execution route remains blocked. These changes do not substitute Manager dealer execution for FxCubic routing, broaden quote-age thresholds, change direction/entry signals, or add an unsafe netting-account flatten operation.
+
+Offline verification commands:
+
+```powershell
+.\.venv\Scripts\python.exe -m router.tests.run_full_suite --exclude-audit-matrix
+.\.venv\Scripts\python.exe -m router.tests.run_hft_stress
+```
+
+The stress runner uses temporary journals and fake brokers, blocks the live SDK and writes `data/test-reports/hft-burst.json`. It submits a reproducible 200-pair burst with duplicate client submissions, expecting exactly one original send per leg and one failed-leg repair per pair. Its timings include local journaling, queueing and simulation; they do not measure live MT5 or FxCubic latency and do not certify HFT capacity.
+
+The standalone stress runner disables unittest's asyncio debug instrumentation to match production loop settings; the ordinary regression suite retains its debug checks. The existing multi-pair batch stop-on-failure rule is preserved, with unattempted slots retained in its count/results. Independent client-request bursts are exercised separately.
+
 ### Bulk closing under rapid submissions (2026-12-09)
 
 Audit candidate verification is documented in `data/test-reports/trading-system-audit-20261209.html` with machine-readable evidence alongside it. These source changes are staged; the audit does not authorize a production restart or live test orders.

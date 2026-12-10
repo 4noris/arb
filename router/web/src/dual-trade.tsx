@@ -72,7 +72,7 @@ export const DualTrade=memo(function DualTrade({token,ready,action,active,author
   },[active,token]);
   useEffect(()=>{
     let cancelled=false;
-    void Promise.all(history.filter(row=>row.operation==='open'&&row.settings?.legs.length===2).map(async row=>({id:row.request_id,legs:await Promise.all(row.legs.map(async (leg,index)=>{const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(leg.client_order_id));const comment='DT-'+Array.from(new Uint8Array(digest)).map(byte=>byte.toString(16).padStart(2,'0')).join('').slice(0,24);return {...row.settings!.legs[index],comment,ticket:leg.order_id??'unverified-'+leg.client_order_id};}))}))).then(groups=>{if(!cancelled)setPositionGroups(previous=>{const combined=new Map(previous.map(group=>[group.id,group]));for(const group of groups)combined.set(group.id,group);return [...combined.values()].slice(-2048);});}).catch(()=>{});
+    void Promise.all(history.filter(row=>row.operation==='open'&&row.settings?.legs.length===2).map(async row=>({id:row.request_id,legs:await Promise.all(row.legs.map(async (leg,index)=>{const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(leg.client_order_id));const comment='DT-'+Array.from(new Uint8Array(digest)).map(byte=>byte.toString(16).padStart(2,'0')).join('').slice(0,24);return {...row.settings!.legs[index],comment,ticket:leg.order_id??'unverified-'+leg.client_order_id};}))}))).then(groups=>{if(!cancelled)setPositionGroups(previous=>{const combined=new Map(previous.map(group=>[group.id,group]));for(const group of groups)if(!combined.get(group.id)?.expanded)combined.set(group.id,group);return [...combined.values()].slice(-2048);});}).catch(()=>{});
     return()=>{cancelled=true;};
   },[history]);
   const observedJobs=useRef(new Map<string,string>());
@@ -82,7 +82,7 @@ export const DualTrade=memo(function DualTrade({token,ready,action,active,author
       const signature=JSON.stringify(job.result);
       if(!job.result||observedJobs.current.get(job.id)===signature)continue;
       observedJobs.current.set(job.id,signature);
-      if(job.kind==='pair')acceptResult(job.result as Result);
+      if(['pair','recovery_entry'].includes(job.kind))acceptResult(job.result as Result);
       else {setBatchResult(job.result as BatchResult);(job.result.results??[]).filter(Boolean).forEach((row:Result)=>acceptResult(row));}
     }
   },[jobs]);
@@ -115,14 +115,15 @@ export const DualTrade=memo(function DualTrade({token,ready,action,active,author
   const closeBlockedReason=!authorized?'Operator access required.':conflict?'Saved settings changed. Reload the dashboard.':!trading?.live_ready?(trading?.reason??'Checking trading status...'):'';
   const openingDisabled=!authorized||!loaded||needsSave||conflict||!trading?.live_ready;
   const placeLabel=orderType==='limit'?'Place both limits':pairCount>1?`Place ${pairCount} pairs`:'Place both trades';
-  return <section className="panel">
+  return <section className="panel dual-trade-panel">
     <div className="panel-heading"><h2>Dual Trade</h2>{trading?.auto_recovery_available&&<span className="pnl-caption" title="Cancel or close verified unmatched exposure when the other opening leg is rejected">Auto recovery {trading.auto_recovery_enabled?'On':'Off'}</span>}</div>
     {trading&&!trading.live_ready&&<p role="status">{trading.reason}</p>}
     {error&&<p role="alert" className="alert error">{error}</p>}
     {conflict&&<p role="alert">Saved settings changed in another session. Reload this page before trading.</p>}
+    <HedgePnl positionLocks={positionLocks} executionJobs={jobs} onPlace={placeFromComparison} placeDisabled={openingDisabled} placeLabel={placeLabel} onCloseAll={closeAll} positionGroups={positionGroups} closeConfirmation={closeConfirmation} token={token} active={active} revision={revision} priceDigits={priceDigits} closeBlockedReason={closeBlockedReason} closeDisabled={!!closeBlockedReason} onClose={closePositions}/>
+    <details className="trade-configuration" open><summary><span>Trade setup</span><span className="trade-configuration-caption">{legs.map((leg,index)=>leg.symbol||`Account ${index+1}`).join(' / ')}</span></summary>
     <form ref={orderForm} onSubmit={event=>{event.preventDefault();submit();}}>
-      <div className="dual-trade-actions"><label>Order type<select aria-label="Order type" value={orderType} onChange={event=>{setOrderType(event.target.value as 'market'|'limit');setPairCount(1);}}><option value="market">Market</option><option value="limit">Limit</option></select></label><span>Bridge execution</span><ToggleSwitch label="Bridge execution" on={executionMode==='bridge'} disabled={!ready||!loaded||configLocked||executionMode==='normal'&&!trading?.bridge_available} onChange={()=>setExecutionMode(current=>current==='bridge'?'normal':'bridge')}/></div>
-      {!trading?.bridge_available&&loaded&&<p className="account-spec">Bridge order execution unavailable. Use Normal execution.</p>}
+      <div className="dual-trade-actions"><label>Order type<select aria-label="Order type" value={orderType} onChange={event=>{setOrderType(event.target.value as 'market'|'limit');setPairCount(1);}}><option value="market">Market</option><option value="limit">Limit</option></select></label><span title={trading?.bridge_available?'Use the verified Bridge route':'Bridge order execution is unavailable'}>Bridge execution</span><ToggleSwitch label="Bridge execution" on={executionMode==='bridge'} disabled={!ready||!loaded||configLocked||executionMode==='normal'&&!trading?.bridge_available} onChange={()=>setExecutionMode(current=>current==='bridge'?'normal':'bridge')}/></div>
       <div className="dual-trade-grid">{legs.map((leg,index)=><fieldset key={index} disabled={!authorized||!loaded}>
         <legend>Account {index+1} - {trading?.connections[leg.connection]?.status??'connecting'}</legend>
         <SearchSelect label="MT5 login" kind="accounts" endpoint="directory" value={leg.account} onChange={account=>update(index,{account,symbol:''})} token={token} allowManual={false} compact/>
@@ -143,16 +144,15 @@ export const DualTrade=memo(function DualTrade({token,ready,action,active,author
       </div>
     </form>
     {orderType==='limit'&&<p className="account-spec">Prices are selected automatically from live Bid/Ask. Limits fill independently. Manage pending orders in MT5.</p>}
-    {batchResult&&<p role="status">{batchResult.operation==='close'?'Close all':'Batch'} {batchResult.batch_id}: {batchResult.completed} / {batchResult.count} attempted &middot; {batchResult.status}{batchResult.reason?' ? '+batchResult.reason:''}</p>}
-    <HedgePnl positionLocks={positionLocks} executionJobs={jobs} onPlace={placeFromComparison} placeDisabled={openingDisabled} placeLabel={placeLabel} onCloseAll={closeAll} positionGroups={positionGroups} closeConfirmation={closeConfirmation} token={token} active={active} revision={revision} priceDigits={priceDigits} closeBlockedReason={closeBlockedReason} closeDisabled={!!closeBlockedReason} onClose={closePositions}/>
+    {batchResult&&<p role="status">{batchResult.operation==='close'?'Close all':'Batch'} <span title={batchResult.batch_id}>{batchResult.batch_id.slice(0,8)}</span>: {batchResult.completed} / {batchResult.count} attempted &middot; {batchResult.status}{batchResult.reason?' ? '+batchResult.reason:''}</p>}
+    </details>
     <ExecutionNotices jobs={jobs}/><div aria-label="Execution warnings">{executionWarnings(jobs).map(job=><div key={job.id} role={job.error?'alert':'status'} className={job.error?'alert error':''}>
       <span>{job.operation==='close'?'Close':'Open'} <span title={job.id}>{job.id.slice(0,8)}</span>: {job.status.replaceAll('_',' ')}</span>{job.recovery?<span> - Recovery: {job.recovery.status.replaceAll('_',' ')}{job.recovery.message?' / '+job.recovery.message:''}</span>:job.error&&<span> - {job.error}</span>}
       {job.close_observation&&!job.exposure_resolved&&<span> - Exposure check: {job.close_observation.status} / {job.close_observation.message}</span>}
       {(job.status==='partially_closed'||job.operation==='open'&&job.status==='uncertain')&&<button type="button" onClick={()=>void action(`manual-trade/requests/${job.id}/check-exposure`,{},'MT5 exposure checked',()=>execution.refresh())}>Check exposure</button>}
-      {['uncertain','partially_closed'].includes(job.status)&&(job.kind==='pair'?[job.result]:(job.result?.results??[])).filter(Boolean).filter((row:Result)=>row.status==='mixed'||row.legs.some(leg=>['unknown','partial','accepted','placed'].includes(leg.status))).map((row:Result)=><button key={row.request_id} type="button" onClick={()=>void action(`manual-trade/live/${row.request_id}/reconcile`,{acknowledge_exposure:false},'MT5 broker records checked',()=>execution.refresh())}>Reconcile {row.request_id}</button>)}
+      {['uncertain','partially_closed'].includes(job.status)&&(['pair','recovery_entry'].includes(job.kind)?[job.result]:(job.result?.results??[])).filter(Boolean).filter((row:Result)=>row.status==='mixed'||row.legs.some(leg=>['unknown','partial','accepted','placed'].includes(leg.status))).map((row:Result)=><button key={row.request_id} type="button" onClick={()=>void action(`manual-trade/live/${row.request_id}/reconcile`,{acknowledge_exposure:false},'MT5 broker records checked',()=>execution.refresh())}>Reconcile {row.request_id}</button>)}
     </div>)}</div>
 
-    {error&&<p role="status" className="alert error">{error}</p>}
     {history.length>0&&<details><summary>Trades ({history.length})</summary><div className="table-wrap"><table><thead><tr><th>Pair ID</th><th>Action</th><th>Status</th><th>Leg 1</th><th>Leg 2</th><th>Send gap (&micro;s)</th></tr></thead><tbody>{history.map(row=><tr key={row.request_id}><td><button type="button" onClick={()=>setResult(row)}>{row.request_id}</button></td><td>{row.operation??'open'}</td><td>{row.status}</td>{row.legs.map(leg=><td key={leg.client_order_id} title={leg.client_order_id}>{leg.deal_id??leg.order_id??leg.status}</td>)}<td>{(row.dispatch_skew_us??(row.dispatch_skew_ms!=null?row.dispatch_skew_ms*1000:undefined))?.toFixed(0)??'\u2014'}</td></tr>)}</tbody></table></div></details>}
     {result&&<div aria-live="polite"><h3>Trade result: {result.status}</h3><p>Request: {result.request_id}. Send gap: {(result.dispatch_skew_us??(result.dispatch_skew_ms!=null?result.dispatch_skew_ms*1000:undefined))?.toFixed(0)??'Unknown'} &micro;s.</p>
       <div className="table-wrap"><table><thead><tr><th>Leg</th><th>Trade ID</th><th>Status</th><th>Order</th><th>Deal</th><th>Filled lots</th><th>Fill price</th><th>Code</th><th style={{textTransform:'none'}}>SDK (ms)</th><th style={{textTransform:'none'}}>Ack (ms)</th><th style={{textTransform:'none'}}>Confirm (ms)</th><th>Total (ms)</th></tr></thead><tbody>{result.legs.map((leg,index)=><tr key={leg.client_order_id}><td>{index+1}</td><td>{leg.client_order_id}</td><td title={leg.message}>{leg.status}</td><td>{leg.order_id??'Unknown'}</td><td>{leg.deal_id??'Unknown'}</td><td>{leg.filled_lots??'Unknown'}</td><td>{leg.fill_price??'Unknown'}</td><td>{leg.retcode??'Unknown'}</td><td>{(leg.sdk_call_us==null?undefined:leg.sdk_call_us/1000)?.toFixed(3)??'\u2014'}</td><td>{leg.broker_ack_ms?.toFixed(1)??'\u2014'}</td><td>{leg.confirmation_ms?.toFixed(1)??'\u2014'}</td><td>{leg.ack_ms?.toFixed(1)??'\u2014'}</td></tr>)}</tbody></table></div>

@@ -6,9 +6,11 @@ from decimal import Decimal
 from router.dual_trade import OrderAck,TradeLeg
 
 class CloseReconciler:
-    def __init__(self,queue,inspector,enabled=lambda:True,server=lambda:None):
+    def __init__(self,queue,inspector,enabled=lambda:True,server=lambda:None,recover_residual=None):
         self.queue_source=queue;self.inspector=inspector;self.enabled=enabled;self.server=server
         self.active={};self.stopping=False
+        self.recover_residual=recover_residual
+        self.wake=asyncio.Event()
     def queue(self):return self.queue_source() if callable(self.queue_source) else self.queue_source
     def _pending(self):
         queue=self.queue()
@@ -24,20 +26,29 @@ class CloseReconciler:
             task=asyncio.create_task(self.observe(job));self.active[job['id']]=task
             def done(task,identity=job['id']):
                 self.active.pop(identity,None)
+                self.wake.set()
                 if not task.cancelled() and task.exception():
                     import logging
                     logging.getLogger('router.close-reconciliation').error('Close observation failed id=%s exception=%s',identity,type(task.exception()).__name__)
             task.add_done_callback(done)
     async def run(self):
-        while not self.stopping:
-            try:await self.poll()
-            except asyncio.CancelledError:raise
-            except Exception:
-                import logging
-                logging.getLogger('router.close-reconciliation').exception('Close reconciliation poll failed')
-            await asyncio.sleep(1)
+        loop=asyncio.get_running_loop();queue=self.queue()
+        def notify():
+            if not loop.is_closed():loop.call_soon_threadsafe(self.wake.set)
+        queue.add_listener(notify)
+        try:
+            while not self.stopping:
+                self.wake.clear()
+                try:await self.poll()
+                except asyncio.CancelledError:raise
+                except Exception:
+                    import logging
+                    logging.getLogger('router.close-reconciliation').exception('Close reconciliation poll failed')
+                try:await asyncio.wait_for(self.wake.wait(),timeout=1)
+                except asyncio.TimeoutError:pass
+        finally:queue.remove_listener(notify)
     async def stop(self):
-        self.stopping=True
+        self.stopping=True;self.wake.set()
         if self.active:await asyncio.gather(*list(self.active.values()),return_exceptions=True)
     def _save(self,identity,state):
         queue=self.queue()
@@ -69,6 +80,7 @@ class CloseReconciler:
                     report=OrderAck.model_validate(ack)
                     if ack['status'] in ('unknown','accepted','partial') or ack['status']=='filled' and ack.get('close_verified') is not True:
                         report=await self.inspector.reconcile(TradeLeg.model_validate(leg),ack['client_order_id'],row['created_at'])
+                        if report.status=='partial' and not row.get('reconciled_at'):changed=True
                         if report.status=='unknown' and report.execution_status!='filled':
                             raise ValueError('Awaiting authoritative terminal close result; no retry permitted')
                         fields=('status','filled_lots','order_id','deal_id','close_verified','remaining_lots')
@@ -96,6 +108,9 @@ class CloseReconciler:
                     raise ValueError('Remaining-position identity is ambiguous')
                 seen.add(key)
             await asyncio.to_thread(queue.record_exposure_check,identity,positions,latest or result)
+            if positions and self.recover_residual:
+                current=await asyncio.to_thread(queue.get,identity)
+                await self.recover_residual(current,positions)
             state.update(status='remaining' if positions else 'resolved',remaining=positions,
                          message='Verified remaining exposure; close only its current volume' if positions else 'No remaining exposure')
         except Exception as error:
